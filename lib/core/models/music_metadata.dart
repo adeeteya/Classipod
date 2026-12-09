@@ -40,6 +40,16 @@ List<String>? _splitNullableArtistNames(String? artist) {
   return artist == null ? null : splitArtistNames(artist);
 }
 
+/// Server songs saved before the Hive adapter stored the server fields
+/// still carry them in their ID: `subsonic:<serverId>:<encoded song id>`.
+(String, String)? _subsonicIds(String? songId) {
+  final parts = songId?.split(':');
+  if (parts == null || parts.length != 3 || parts[0] != 'subsonic') {
+    return null;
+  }
+  return (parts[1], Uri.decodeComponent(parts[2]));
+}
+
 class MusicMetadata extends HiveObject {
   final String? serverId;
   final String? remoteSongId;
@@ -109,8 +119,8 @@ class MusicMetadata extends HiveObject {
   final String? lyrics;
 
   MusicMetadata({
-    this.serverId,
-    this.remoteSongId,
+    String? serverId,
+    String? remoteSongId,
     this.remoteAlbumId,
     this.remoteArtworkId,
     this.songId,
@@ -135,7 +145,8 @@ class MusicMetadata extends HiveObject {
     this.isOnDevice = true,
     this.rating = 0,
     this.lyrics,
-  });
+  }) : serverId = serverId ?? _subsonicIds(songId)?.$1,
+       remoteSongId = remoteSongId ?? _subsonicIds(songId)?.$2;
 
   factory MusicMetadata.fromMap(Map<String, dynamic> map) => MusicMetadata(
     serverId: map['serverId'],

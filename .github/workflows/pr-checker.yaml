@@ -17,10 +17,10 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
 
-      - name: Install native metadata build dependencies
+      - name: Install native build build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libcurl4-openssl-dev
+          sudo apt-get install -y libcurl4-openssl-dev libgtk-3-dev libx11-dev libxi-dev pkg-config
 
       - name: Configure repo
         run: |
@@ -46,10 +46,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install native metadata and fixture dependencies
+      - name: Install native build and fixture dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg libcurl4-openssl-dev
+          sudo apt-get install -y ffmpeg libcurl4-openssl-dev libgtk-3-dev libx11-dev libxi-dev pkg-config
       - run: flutter pub get --suppress-analytics
       - run: flutter gen-l10n
       - name: Test stress-runner watchdog

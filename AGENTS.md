@@ -7,7 +7,7 @@
 
 ## Build, Test, and Development Commands
 - `flutter pub get --suppress-analytics` refreshes dependencies after any `pubspec.yaml` change.
-- `flutter pub run build_runner build --delete-conflicting-outputs` regenerates Hive TypeAdapters before building.
+- `flutter pub run build_runner build` regenerates Hive TypeAdapters before building.
 - `flutter gen-l10n` keeps `lib/l10n/` synced with `l10n.yaml`.
 - `flutter analyze --suppress-analytics` or `dart run custom_lint` must be clean prior to committing.
 - Format with `flutter format --set-exit-if-changed lib/ test/`.

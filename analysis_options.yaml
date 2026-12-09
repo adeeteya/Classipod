@@ -21,7 +21,7 @@ analyzer:
     - linux/**
 
 plugins:
-  riverpod_lint: ^3.1.9
+  riverpod_lint: ^3.2.0
 
 formatter:
   page_width: 80

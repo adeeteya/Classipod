@@ -10,6 +10,8 @@ import 'package:classipod/core/services/audio_player_service.dart';
 import 'package:classipod/core/subsonic/subsonic_controller.dart';
 import 'package:classipod/features/app_startup/controllers/splash_controller.dart';
 import 'package:classipod/features/music/playlist/models/playlist_model.dart';
+import 'package:classipod/features/settings/controller/desktop_fullscreen_stub.dart'
+    if (dart.library.io) 'package:classipod/features/settings/controller/desktop_fullscreen_io.dart';
 import 'package:classipod/features/settings/models/app_theme.dart';
 import 'package:classipod/features/settings/models/click_wheel_sensitivity.dart';
 import 'package:classipod/features/settings/models/click_wheel_size.dart';
@@ -28,7 +30,6 @@ import 'package:hive_ce_flutter/hive_flutter.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:universal_html/html.dart';
 import 'package:volume_controller/volume_controller.dart';
-import 'package:window_manager/window_manager.dart';
 
 final settingsPreferencesControllerProvider =
     NotifierProvider<
@@ -92,8 +93,7 @@ class SettingsPreferencesControllerNotifier
     } else if (io.Platform.isMacOS ||
         io.Platform.isWindows ||
         io.Platform.isLinux) {
-      await windowManager.ensureInitialized();
-      await windowManager.setFullScreen(state.immersiveMode);
+      await setDesktopFullscreen(state.immersiveMode);
     }
   }
 

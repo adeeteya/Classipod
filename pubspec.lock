@@ -504,8 +504,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "71dfdff4ca709a22e7c6f2b7f2f9f1a9aad22f7f"
-      resolved-ref: "71dfdff4ca709a22e7c6f2b7f2f9f1a9aad22f7f"
+      ref: master
+      resolved-ref: "730b1745250eae57e9b3f78f443580e503de0ebd"
       url: "https://github.com/adeeteya/flutter_taglib.git"
     source: git
     version: "1.5.7"

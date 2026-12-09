@@ -18,13 +18,13 @@ final libraryRepositoryProvider = Provider<LibraryRepository>((ref) {
       if (Platform.isIOS || Platform.isMacOS) {
         return pickMusicDirectory();
       }
-      final path = await FilePicker.getDirectoryPath(
+      final location = await FilePicker.pickDirectory(
         dialogTitle: 'Select Music Directory',
         windowsOptions: const WindowsOptions(lockParentWindow: true),
         linuxOptions: const LinuxOptions(lockParentWindow: true),
         initialDirectory: directory.musicFolderPath,
       );
-      return path == null ? null : {'directory': path};
+      return location == null ? null : {'directory': location.toFilePath()};
     },
   );
   MetadataWorker? worker;

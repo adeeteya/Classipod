@@ -57,8 +57,8 @@ class _Details extends NowPlayingDetailsNotifier {
   _Details(this.hasLyrics);
 
   final bool hasLyrics;
-  int ratingIncreases = 0;
-  int ratingDecreases = 0;
+  int _ratingIncreases = 0;
+  int _ratingDecreases = 0;
 
   void changeTrack() {
     state = state.copyWith(currentIndex: state.currentIndex + 1);
@@ -84,7 +84,7 @@ class _Details extends NowPlayingDetailsNotifier {
 
   @override
   Future<void> increaseCurrentMetadataRating() async {
-    ratingIncreases++;
+    _ratingIncreases++;
     await setCurrentMetadataRating(
       ((state.currentMetadata?.rating ?? 0) + 1).clamp(0, 5),
     );
@@ -92,7 +92,7 @@ class _Details extends NowPlayingDetailsNotifier {
 
   @override
   Future<void> decreaseCurrentMetadataRating() async {
-    ratingDecreases++;
+    _ratingDecreases++;
     await setCurrentMetadataRating(
       ((state.currentMetadata?.rating ?? 0) - 1).clamp(0, 5),
     );
@@ -111,13 +111,13 @@ class _AudioService extends AudioPlayerServiceNotifier {
   int _playbackToggles = 0;
   int _nextSongCalls = 0;
   int _previousSongCalls = 0;
-  final List<int> seeks = [];
-  Completer<void>? seekCompletion;
+  final List<int> _seeks = [];
+  Completer<void>? _seekCompletion;
 
   @override
   Future<void> seekToDuration(int targetDurationInSeconds) async {
-    seeks.add(targetDurationInSeconds);
-    await seekCompletion?.future;
+    _seeks.add(targetDurationInSeconds);
+    await _seekCompletion?.future;
   }
 
   @override
@@ -166,21 +166,21 @@ class _SettingsModel extends Fake implements SettingsPreferencesModel {
 }
 
 class _Settings extends SettingsPreferencesControllerNotifier {
-  int increases = 0;
-  int decreases = 0;
+  int _increases = 0;
+  int _decreases = 0;
   @override
   SettingsPreferencesModel build() => _SettingsModel();
 
   @override
   Future<void> increaseVolume() async {
-    increases++;
+    _increases++;
     final player = ref.read(audioPlayerProvider);
     await player.setVolume((player.volume + 0.05).clamp(0, 1));
   }
 
   @override
   Future<void> decreaseVolume() async {
-    decreases++;
+    _decreases++;
     final player = ref.read(audioPlayerProvider);
     await player.setVolume((player.volume - 0.05).clamp(0, 1));
   }
@@ -283,7 +283,7 @@ void main() {
           container.read(nowPlayingDetailsProvider).currentMetadata?.rating,
           forward ? 4 : 2,
         );
-        expect(audio.seeks, isEmpty);
+        expect(audio._seeks, isEmpty);
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );
@@ -309,7 +309,7 @@ void main() {
         );
         await input(tester, DeviceAction.select);
         expect(controller(tester).page, 0);
-        expect(audio.seeks, isEmpty);
+        expect(audio._seeks, isEmpty);
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );
@@ -361,8 +361,8 @@ void main() {
     final settings = container.read(
       settingsPreferencesControllerProvider.notifier,
     ) as _Settings;
-    expect(settings.increases, 1);
-    expect(settings.decreases, 1);
+    expect(settings._increases, 1);
+    expect(settings._decreases, 1);
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
     await input(tester, DeviceAction.select);
@@ -373,9 +373,9 @@ void main() {
     wheelGesture(false);
     final details =
         container.read(nowPlayingDetailsProvider.notifier) as _Details;
-    expect(details.ratingIncreases, 1);
-    expect(details.ratingDecreases, 1);
-    expect(audio.seeks, isEmpty);
+    expect(details._ratingIncreases, 1);
+    expect(details._ratingDecreases, 1);
+    expect(audio._seeks, isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -475,16 +475,16 @@ void main() {
     expect(bar.scrubberController?.position, 21);
     expect(find.text('0:21'), findsOneWidget);
     await tester.pump(const Duration(seconds: 5));
-    expect(audio.seeks, isEmpty);
+    expect(audio._seeks, isEmpty);
     expect(controller(tester).page, 1);
     wheelGesture(false);
     await tester.pump(const Duration(milliseconds: 999));
-    expect(audio.seeks, isEmpty);
+    expect(audio._seeks, isEmpty);
     await tester.pump(const Duration(milliseconds: 1));
-    expect(audio.seeks, [21]);
+    expect(audio._seeks, [21]);
     await input(tester, DeviceAction.select);
     expect(controller(tester).page, 0);
-    expect(audio.seeks, [21]);
+    expect(audio._seeks, [21]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -497,11 +497,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 800));
     wheelGesture(true);
     await tester.pump(const Duration(seconds: 2));
-    expect(audio.seeks, isEmpty);
+    expect(audio._seeks, isEmpty);
     await input(tester, DeviceAction.rotateForward);
     wheelGesture(false);
     await tester.pump(const Duration(seconds: 1));
-    expect(audio.seeks, [22]);
+    expect(audio._seeks, [22]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -511,15 +511,15 @@ void main() {
     await mount(tester);
     await input(tester, DeviceAction.select);
     await input(tester, DeviceAction.rotateForward);
-    audio.seekCompletion = Completer<void>();
+    audio._seekCompletion = Completer<void>();
     await input(tester, DeviceAction.select);
-    expect(audio.seeks, [21]);
+    expect(audio._seeks, [21]);
     expect(controller(tester).page, 1);
-    audio.seekCompletion!.complete();
+    audio._seekCompletion!.complete();
     await tester.pumpAndSettle();
     expect(controller(tester).page, 0);
     await tester.pump(const Duration(seconds: 2));
-    expect(audio.seeks, [21]);
+    expect(audio._seeks, [21]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -531,7 +531,7 @@ void main() {
     await input(tester, DeviceAction.rotateForward);
     await input(tester, DeviceAction.rotateBackward);
     await input(tester, DeviceAction.select);
-    expect(audio.seeks, isEmpty);
+    expect(audio._seeks, isEmpty);
     expect(controller(tester).page, 2);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -542,7 +542,7 @@ void main() {
     await input(tester, DeviceAction.rotateForward);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 2));
-    expect(audio.seeks, isEmpty);
+    expect(audio._seeks, isEmpty);
   });
 
   testWidgets('changing track cancels an uncommitted scrub', (tester) async {
@@ -552,7 +552,7 @@ void main() {
     (container.read(nowPlayingDetailsProvider.notifier) as _Details)
         .changeTrack();
     await tester.pump(const Duration(seconds: 2));
-    expect(audio.seeks, isEmpty);
+    expect(audio._seeks, isEmpty);
     await input(tester, DeviceAction.select);
     expect(controller(tester).page, 2);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -566,10 +566,10 @@ void main() {
         .controller!;
     scrubber.step(-100);
     await tester.pump(const Duration(seconds: 1));
-    expect(audio.seeks, [0]);
+    expect(audio._seeks, [0]);
     scrubber.step(500);
     await tester.pump(const Duration(seconds: 1));
-    expect(audio.seeks, [0, 60]);
+    expect(audio._seeks, [0, 60]);
     expect(audio._playbackToggles, 0);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -581,16 +581,16 @@ void main() {
     await input(tester, DeviceAction.select);
     await input(tester, DeviceAction.seekForwardLongPress);
     await tester.pump(const Duration(seconds: 2));
-    expect(audio.seeks, isEmpty);
+    expect(audio._seeks, isEmpty);
     await container
         .read(deviceButtonsServiceProvider.notifier)
         .setDeviceAction(DeviceAction.longPressEnd);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 999));
-    expect(audio.seeks, isEmpty);
+    expect(audio._seeks, isEmpty);
     await tester.pump(const Duration(milliseconds: 1));
-    expect(audio.seeks, hasLength(1));
-    expect(audio.seeks.single, greaterThan(20));
+    expect(audio._seeks, hasLength(1));
+    expect(audio._seeks.single, greaterThan(20));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

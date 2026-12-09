@@ -1,5 +1,5 @@
 name: classipod
-version: 2.1.0
+version: 2.2.0
 summary: iPod Classic-inspired player for local music and Subsonic/Navidrome streaming
 description: |
   ClassiPod brings an iPod Classic-inspired interface to local music and your
@@ -61,7 +61,10 @@ parts:
       - clang
       - cmake
       - git
+      - libcurl4-openssl-dev
       - libgtk-3-dev
+      - libx11-dev
+      - libxi-dev
       - liblzma-dev
       - ninja-build
       - pkg-config
@@ -69,6 +72,8 @@ parts:
       - mpv
       - libmpv1
       - libgtk-3-0
+      - libx11-6
+      - libxi6
       - libglib2.0-0
       - libgdk-pixbuf-2.0-0
       - libpango-1.0-0
@@ -89,7 +94,7 @@ parts:
     override-pull: |
       snapcraftctl pull
       if [ ! -d flutter-sdk ]; then
-        git clone https://github.com/flutter/flutter.git -b 3.47.6 flutter-sdk
+        git clone https://github.com/flutter/flutter.git -b 3.50.2 flutter-sdk
       fi
     override-build: |
       export PATH=$PWD/flutter-sdk/bin:$PATH

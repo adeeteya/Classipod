@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Upgrade to Flutter 3.50.2 and Dart 3.14.2 and refresh project dependencies.
+- Upgrade to Flutter 3.50.3 and Dart 3.14.3 and refresh project dependencies.
 
 ## 2.1.0
 ### New features

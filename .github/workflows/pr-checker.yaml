@@ -4,7 +4,7 @@ on:
   pull_request:
 
 env:
-  FLUTTER_VERSION: 3.50.2
+  FLUTTER_VERSION: 3.50.3
 
 jobs:
   lint:

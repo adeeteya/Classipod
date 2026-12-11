@@ -1626,5 +1626,5 @@ packages:
     source: hosted
     version: "2.1.0"
 sdks:
-  dart: ">=3.14.2 <4.0.0"
-  flutter: "3.50.2"
+  dart: ">=3.14.3 <4.0.0"
+  flutter: "3.50.3"

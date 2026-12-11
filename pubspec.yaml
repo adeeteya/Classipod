@@ -6,8 +6,8 @@ publish_to: 'none'
 version: 2.2.0+27
 
 environment:
-  sdk: ^3.14.2
-  flutter: 3.50.2
+  sdk: ^3.14.3
+  flutter: 3.50.3
 
 dependencies:
   audio_service: ^0.18.19

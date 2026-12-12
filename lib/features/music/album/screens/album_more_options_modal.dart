@@ -56,7 +56,7 @@ class _AlbumMoreOptionsModalState extends ConsumerState<AlbumMoreOptionsModal>
 
   @override
   Future<void> onSelectPressed() =>
-      _performAction(_AlbumMoreOptions.values[selectedDisplayItem]);
+      _performAction(displayItems[selectedDisplayItem]);
 
   Future<void> _performAction(_AlbumMoreOptions optionItem) async {
     setState(() => selectedDisplayItem = displayItems.indexOf(optionItem));

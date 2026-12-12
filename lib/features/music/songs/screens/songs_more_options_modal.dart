@@ -61,7 +61,7 @@ class _SongsMoreOptionsModalState extends ConsumerState<SongsMoreOptionsModal>
 
   @override
   Future<void> onSelectPressed() =>
-      _navigateToScreen(_SongsMoreOptions.values[selectedDisplayItem]);
+      _navigateToScreen(displayItems[selectedDisplayItem]);
 
   Future<void> _navigateToScreen(_SongsMoreOptions optionItem) async {
     setState(() => selectedDisplayItem = displayItems.indexOf(optionItem));

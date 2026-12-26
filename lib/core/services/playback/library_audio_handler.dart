@@ -9,7 +9,8 @@ import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 
 class LibraryAudioHandler extends BaseAudioHandler {
-  final AudioPlayer player;
+  AudioPlayer _player;
+  AudioPlayer? _standbyPlayer;
   final Duration retryDelay;
   Timer? _retryTimer;
   bool _disposed = false;
@@ -28,6 +29,18 @@ class LibraryAudioHandler extends BaseAudioHandler {
   Duration _resumePosition = Duration.zero;
   Completer<void>? _pendingSeek;
   Duration? _seekTarget;
+  bool _crossfadeEnabled;
+  bool _crossfading = false;
+  double _crossfadeProgress = 0;
+  Duration? _crossfadeDuration;
+  double _volume = 1;
+  int? _preparedIndex;
+  int? _preparingIndex;
+  int? _gaplessStartingIndex;
+  MediaItem? _preparedMediaItem;
+  int _preloadVersion = 0;
+  Timer? _crossfadeTimer;
+  Stopwatch? _crossfadeClock;
 
   void _interruptSeek() {
     final pending = _pendingSeek;
@@ -71,10 +84,16 @@ class LibraryAudioHandler extends BaseAudioHandler {
   }
 
   final Future<UriAudioSource> Function(MusicMetadata)? resolveSource;
+  final bool Function(MusicMetadata)? canPreloadSource;
   bool _sourceLoaded = false;
   int _sourceVersion = 0;
   final LogicalQueue logicalQueue = LogicalQueue();
   final StreamController<int?> _indices = StreamController.broadcast();
+  final StreamController<Duration> _positions = StreamController.broadcast();
+  final StreamController<Duration?> _durations = StreamController.broadcast();
+  final StreamController<bool> _playingEvents = StreamController.broadcast();
+  final StreamController<double> _speedEvents = StreamController.broadcast();
+  final StreamController<double> _volumeEvents = StreamController.broadcast();
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   List<MusicMetadata> _songs = [];
   Future<void> _pending = Future.value();
@@ -83,51 +102,114 @@ class LibraryAudioHandler extends BaseAudioHandler {
   int _errorCode = 1;
   static const serverConnectionErrorCode = 2;
 
-  LibraryAudioHandler(
-    this.player, {
-    this.resolveSource,
-    this.retryDelay = const Duration(seconds: 3),
+  factory LibraryAudioHandler(
+    AudioPlayer player, {
+    AudioPlayer? standbyPlayer,
+    bool crossfadeEnabled = false,
+    Future<UriAudioSource> Function(MusicMetadata)? resolveSource,
+    bool Function(MusicMetadata)? canPreloadSource,
+    Duration retryDelay = const Duration(seconds: 3),
   }) {
+    return LibraryAudioHandler._(
+      player,
+      standbyPlayer,
+      crossfadeEnabled,
+      resolveSource: resolveSource,
+      canPreloadSource: canPreloadSource,
+      retryDelay: retryDelay,
+    );
+  }
+
+  LibraryAudioHandler._(
+    this._player,
+    this._standbyPlayer,
+    this._crossfadeEnabled, {
+    this.resolveSource,
+    this.canPreloadSource,
+    required this.retryDelay,
+  }) {
+    _listenToPlayer(_player);
+  }
+
+  AudioPlayer get player => _player;
+  double get volume => _volume;
+  bool get crossfadeEnabled => _crossfadeEnabled;
+  Stream<Duration> get positionStream => _positions.stream;
+  Stream<Duration?> get durationStream => _durations.stream;
+  Stream<bool> get playingStream => _playingEvents.stream;
+  Stream<double> get speedStream => _speedEvents.stream;
+  Stream<double> get volumeStream => _volumeEvents.stream;
+
+  void _listenToPlayer(AudioPlayer source) {
     _subscriptions.add(
-      player.positionStream.listen((position) {
+      source.positionStream.listen((position) {
+        if (!identical(source, _player)) return;
+        _positions.add(position);
         if (!_loading &&
             _sourceLoaded &&
             _pendingSeek == null &&
             !_recovering &&
-            player.processingState == ProcessingState.ready) {
+            source.processingState == ProcessingState.ready) {
           if (position > Duration.zero) {
             _lastPosition = position;
             _restoredSongPending = false;
           }
         }
+        if (identical(source, _player)) _maybeStartCrossfade(position);
         _broadcast();
       }),
     );
-    _subscriptions.add(player.playbackEventStream.listen((_) => _broadcast()));
-    _subscriptions.add(player.playingStream.listen((_) => _broadcast()));
     _subscriptions.add(
-      player.processingStateStream.distinct().listen((processing) {
+      source.durationStream.listen((duration) {
+        if (identical(source, _player)) _durations.add(duration);
+      }),
+    );
+    _subscriptions.add(
+      source.playbackEventStream.listen((_) {
+        if (identical(source, _player)) _broadcast();
+      }),
+    );
+    _subscriptions.add(
+      source.playingStream.listen((playing) {
+        if (!identical(source, _player)) return;
+        _playingEvents.add(playing);
+        _broadcast();
+      }),
+    );
+    _subscriptions.add(
+      source.speedStream.listen((speed) {
+        if (identical(source, _player)) _speedEvents.add(speed);
+      }),
+    );
+    _subscriptions.add(
+      source.processingStateStream.distinct().listen((processing) {
         if (processing == ProcessingState.completed &&
-            player.playing &&
+            identical(source, _player) &&
+            source.playing &&
             !_loading) {
           unawaited(
             _serialize(() async {
-              if (!player.playing ||
-                  player.processingState != ProcessingState.completed) {
+              if (!identical(source, _player) ||
+                  !source.playing ||
+                  source.processingState != ProcessingState.completed) {
                 return;
               }
               final next = logicalQueue.next(automatic: true);
               if (next == null) {
-                await player.pause();
+                await source.pause();
               } else {
-                await _load(next, startPlaying: true);
+                await _transitionTo(next);
               }
             }).catchError(_reportError),
           );
         }
       }),
     );
-    _subscriptions.add(player.errorStream.listen(_reportError));
+    _subscriptions.add(
+      source.errorStream.listen((error) {
+        if (identical(source, _player)) _reportError(error);
+      }),
+    );
   }
 
   Stream<int?> get indexStream => _indices.stream;
@@ -143,6 +225,249 @@ class LibraryAudioHandler extends BaseAudioHandler {
     });
     _pending = result.catchError((Object _) {});
     return result;
+  }
+
+  Future<void> setCrossfadeEnabled(bool enabled) async {
+    if (_crossfadeEnabled == enabled) return;
+    _crossfadeEnabled = enabled;
+    if (!enabled && _crossfading) {
+      await _cancelCrossfade();
+    }
+    unawaited(_prepareNext());
+  }
+
+  Future<void> setVolume(double volume) async {
+    _volume = volume.clamp(0, 1).toDouble();
+    if (_crossfading) {
+      await _setCrossfadeVolumes(_crossfadeProgress);
+    } else {
+      await _player.setVolume(_volume);
+    }
+    _volumeEvents.add(_volume);
+  }
+
+  Future<void> _setCrossfadeVolumes(double progress) async {
+    final standby = _standbyPlayer;
+    if (standby == null) return;
+    await Future.wait([
+      _player.setVolume(_volume * (1 - progress)),
+      standby.setVolume(_volume * progress),
+    ]);
+  }
+
+  void _maybeStartCrossfade(Duration position) {
+    if (!_wantPlayback ||
+        !_player.playing ||
+        _crossfading ||
+        _standbyPlayer == null ||
+        _preparedIndex == null ||
+        logicalQueue.next(automatic: true) != _preparedIndex) {
+      return;
+    }
+    final duration =
+        _player.duration ??
+        (_songs.isEmpty
+            ? null
+            : Duration(
+                milliseconds: _songs[logicalQueue.index].getTrackDuration,
+              ));
+    if (duration == null || duration <= Duration.zero) return;
+    if (!_crossfadeEnabled) {
+      if (_gaplessStartingIndex != _preparedIndex &&
+          duration - position <= const Duration(milliseconds: 50)) {
+        final standby = _standbyPlayer!;
+        _gaplessStartingIndex = _preparedIndex;
+        unawaited(
+          () async {
+            await standby.setVolume(0);
+            if (_gaplessStartingIndex == _preparedIndex) await standby.play();
+          }().catchError(_reportError),
+        );
+      }
+      return;
+    }
+    if (logicalQueue.loopMode == LoopMode.one) return;
+    final fadeDuration = Duration(
+      microseconds: (duration.inMicroseconds ~/ 2)
+          .clamp(1, const Duration(seconds: 5).inMicroseconds)
+          .toInt(),
+    );
+    if (duration - position <= fadeDuration) _startCrossfade(fadeDuration);
+  }
+
+  void _startCrossfade(Duration duration) {
+    final standby = _standbyPlayer;
+    if (standby == null || _preparedIndex == null) return;
+    _crossfading = true;
+    final initialProgress = _crossfadeProgress;
+    _crossfadeDuration = duration;
+    _crossfadeClock = Stopwatch()..start();
+    if (initialProgress == 0) {
+      unawaited(
+        () async {
+          await standby.setVolume(0);
+          if (!_crossfading) return;
+          await standby.play();
+        }().catchError(_reportError),
+      );
+    } else {
+      unawaited(standby.play().catchError(_reportError));
+    }
+    final remaining = Duration(
+      microseconds: (duration.inMicroseconds * (1 - initialProgress)).round(),
+    );
+    _crossfadeTimer = Timer.periodic(const Duration(milliseconds: 50), (timer) {
+      if (!_crossfading) {
+        timer.cancel();
+        return;
+      }
+      final elapsed = _crossfadeClock?.elapsed ?? Duration.zero;
+      _crossfadeProgress =
+          (initialProgress + elapsed.inMicroseconds / remaining.inMicroseconds)
+              .clamp(0, 1)
+              .toDouble();
+      unawaited(
+        _setCrossfadeVolumes(_crossfadeProgress).catchError(_reportError),
+      );
+      if (_crossfadeProgress >= 1) {
+        timer.cancel();
+        _crossfadeTimer = null;
+        final next = _preparedIndex;
+        if (next != null) {
+          unawaited(
+            _serialize(() => _promotePrepared(next)).catchError(_reportError),
+          );
+        }
+      }
+    });
+  }
+
+  Future<void> _transitionTo(int index) async {
+    if (_preparedIndex == index && _standbyPlayer != null) {
+      await _promotePrepared(index);
+    } else {
+      await _load(index, startPlaying: true);
+    }
+  }
+
+  Future<void> _promotePrepared(int index) async {
+    final incoming = _standbyPlayer;
+    if (incoming == null || _preparedIndex != index) {
+      _crossfading = false;
+      _crossfadeTimer?.cancel();
+      _crossfadeTimer = null;
+      await _load(index, startPlaying: _wantPlayback);
+      return;
+    }
+    final outgoing = _player;
+    final wasCrossfading = _crossfading;
+    _preloadVersion++;
+    _preparingIndex = null;
+    _crossfadeTimer?.cancel();
+    _crossfadeTimer = null;
+    _crossfadeClock?.stop();
+    _crossfading = false;
+    _crossfadeProgress = 0;
+    if (_wantPlayback) {
+      if (!wasCrossfading) {
+        await incoming.setVolume(_volume);
+        if (!incoming.playing) {
+          unawaited(incoming.play().catchError(_reportError));
+        }
+      } else {
+        await incoming.setVolume(_volume);
+      }
+    } else {
+      await incoming.pause();
+      await incoming.setVolume(_volume);
+    }
+    await outgoing.pause();
+    await outgoing.setVolume(0);
+    _player = incoming;
+    _standbyPlayer = outgoing;
+    _preparedIndex = null;
+    _gaplessStartingIndex = null;
+    final item = _preparedMediaItem;
+    _preparedMediaItem = null;
+    _sourceLoaded = true;
+    logicalQueue.index = index;
+    _lastPosition = incoming.position;
+    _resumePosition = incoming.position;
+    _indices.add(index);
+    if (item != null) {
+      mediaItem.add(
+        item.copyWith(
+          id: 'classipod-current',
+          extras: {...?item.extras, 'songId': item.id},
+        ),
+      );
+    }
+    for (final subscription in _subscriptions) {
+      await subscription.cancel();
+    }
+    _subscriptions.clear();
+    _listenToPlayer(incoming);
+    _positions.add(incoming.position);
+    _durations.add(incoming.duration);
+    _playingEvents.add(incoming.playing);
+    _speedEvents.add(incoming.speed);
+    _volumeEvents.add(_volume);
+    _broadcast();
+    unawaited(_prepareNext());
+  }
+
+  Future<void> _prepareNext() async {
+    final standby = _standbyPlayer;
+    if (standby == null || !_sourceLoaded || _songs.isEmpty) return;
+    final next = logicalQueue.next(automatic: true);
+    if (next == _preparedIndex || next == _preparingIndex) return;
+    final token = ++_preloadVersion;
+    if (next == null) {
+      _preparedIndex = null;
+      _preparedMediaItem = null;
+      _preparingIndex = null;
+      await standby.pause();
+      return;
+    }
+    _preparedIndex = null;
+    _preparedMediaItem = null;
+    _preparingIndex = next;
+    _gaplessStartingIndex = null;
+    try {
+      await standby.pause();
+      await standby.setVolume(0);
+      if (canPreloadSource?.call(_songs[next]) == false) return;
+      final source = resolveSource == null
+          ? _songs[next].toAudioSource() as UriAudioSource
+          : await resolveSource!(_songs[next]);
+      if (token != _preloadVersion || standby != _standbyPlayer) return;
+      await standby.setAudioSource(source);
+      if (token != _preloadVersion || standby != _standbyPlayer) return;
+      _preparedIndex = next;
+      _preparedMediaItem = source.tag as MediaItem;
+    } catch (error) {
+      if (token == _preloadVersion) {
+        debugPrint('Could not preload next track: ${error.runtimeType}');
+      }
+    } finally {
+      if (token == _preloadVersion) _preparingIndex = null;
+    }
+  }
+
+  Future<void> _cancelCrossfade() async {
+    _crossfadeTimer?.cancel();
+    _crossfadeTimer = null;
+    _crossfadeClock?.stop();
+    _crossfading = false;
+    _crossfadeProgress = 0;
+    _crossfadeDuration = null;
+    _gaplessStartingIndex = null;
+    final standby = _standbyPlayer;
+    if (standby != null) {
+      await standby.pause();
+      await standby.setVolume(0);
+      await _player.setVolume(_volume);
+    }
   }
 
   void _resetQueue({int initialIndex = 0}) {
@@ -175,6 +500,9 @@ class LibraryAudioHandler extends BaseAudioHandler {
     _wantPlayback = false;
     _cancelRecovery();
     return _serialize(() async {
+      _preloadVersion++;
+      _preparingIndex = null;
+      await _cancelCrossfade();
       final hadSongs = _songs.isNotEmpty;
       if (hadSongs) await player.pause();
       _songs = List.unmodifiable(songs);
@@ -184,6 +512,11 @@ class LibraryAudioHandler extends BaseAudioHandler {
       if (songs.isEmpty) {
         _error = null;
         if (hadSongs) await player.clearAudioSources();
+        await _standbyPlayer?.stop();
+        _preparedIndex = null;
+        _preparingIndex = null;
+        _preparedMediaItem = null;
+        _preloadVersion++;
         _sourceLoaded = false;
         mediaItem.add(null);
         _indices.add(null);
@@ -209,6 +542,7 @@ class LibraryAudioHandler extends BaseAudioHandler {
       _lastPosition = position;
       _indices.add(index);
       _broadcast();
+      unawaited(_prepareNext());
     });
   }
 
@@ -221,6 +555,16 @@ class LibraryAudioHandler extends BaseAudioHandler {
     _sourceVersion++;
     return _serialize(() async {
       if (index < 0 || index >= _songs.length) return;
+      _preloadVersion++;
+      _preparingIndex = null;
+      if (index == _preparedIndex && _standbyPlayer != null) {
+        await _cancelCrossfade();
+        await _standbyPlayer!.seek(Duration.zero);
+        _crossfading = false;
+        await _promotePrepared(index);
+        return;
+      }
+      await _cancelCrossfade();
       await _load(index, startPlaying: startPlaying);
     });
   }
@@ -251,7 +595,13 @@ class LibraryAudioHandler extends BaseAudioHandler {
       _resetQueue(initialIndex: nextIndex < 0 ? 0 : nextIndex);
       if (nextIndex >= 0) {
         _indices.add(nextIndex);
+        unawaited(_prepareNext());
       } else {
+        _preloadVersion++;
+        _preparingIndex = null;
+        await _standbyPlayer?.stop();
+        _preparedIndex = null;
+        _preparedMediaItem = null;
         _initialPosition = null;
         _lastPosition = Duration.zero;
         await player.stop();
@@ -277,9 +627,16 @@ class LibraryAudioHandler extends BaseAudioHandler {
       _lastPosition = initialPosition;
     }
     _loading = true;
+    _preloadVersion++;
+    _preparingIndex = null;
     final version = _sourceVersion;
     _error = null;
     try {
+      if (_standbyPlayer != null) {
+        await _cancelCrossfade();
+        await _standbyPlayer!.stop();
+        _preparedIndex = null;
+      }
       if (!preload) {
         _sourceLoaded = false;
         logicalQueue.index = index;
@@ -319,6 +676,7 @@ class LibraryAudioHandler extends BaseAudioHandler {
       if (recovering) _lastPosition = _resumePosition;
       _cancelRecovery();
       if (startPlaying && _wantPlayback) _startPlayer();
+      unawaited(_prepareNext());
     } catch (error) {
       if (version != _sourceVersion) return;
       _reportError(error);
@@ -358,6 +716,13 @@ class LibraryAudioHandler extends BaseAudioHandler {
         await player.seek(Duration.zero);
         _lastPosition = Duration.zero;
       }
+      if (_crossfading && _standbyPlayer != null) {
+        final duration = _crossfadeDuration;
+        if (duration != null) _startCrossfade(duration);
+      } else if (_gaplessStartingIndex == _preparedIndex) {
+        unawaited(_standbyPlayer?.play().catchError(_reportError));
+      }
+      if (_preparedIndex == null) unawaited(_prepareNext());
       _startPlayer();
     });
   }
@@ -370,6 +735,12 @@ class LibraryAudioHandler extends BaseAudioHandler {
     _retryTimer = null;
     return _serialize(() async {
       await player.pause();
+      if (_crossfading) {
+        _crossfadeTimer?.cancel();
+        _crossfadeTimer = null;
+        _crossfadeClock?.stop();
+      }
+      await _standbyPlayer?.pause();
       _broadcast();
     });
   }
@@ -382,7 +753,13 @@ class LibraryAudioHandler extends BaseAudioHandler {
     _retryTimer = null;
     _sourceVersion++;
     return _serialize(() async {
+      _preloadVersion++;
+      _preparingIndex = null;
+      await _cancelCrossfade();
       await player.stop();
+      await _standbyPlayer?.stop();
+      _preparedIndex = null;
+      _preparedMediaItem = null;
       _broadcast();
     });
   }
@@ -395,6 +772,7 @@ class LibraryAudioHandler extends BaseAudioHandler {
     return _serialize(() async {
       try {
         if (interrupted.isCompleted) return;
+        if (_crossfading) await _cancelCrossfade();
         _lastPosition = position;
         _seekTarget = position;
         if (_recovering) {
@@ -442,19 +820,27 @@ class LibraryAudioHandler extends BaseAudioHandler {
 
   @override
   Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) async {
+    if (_crossfading || _gaplessStartingIndex != null) {
+      await _cancelCrossfade();
+    }
     logicalQueue.loopMode = switch (repeatMode) {
       AudioServiceRepeatMode.one => LoopMode.one,
       AudioServiceRepeatMode.all ||
       AudioServiceRepeatMode.group => LoopMode.all,
       AudioServiceRepeatMode.none => LoopMode.off,
     };
+    unawaited(_prepareNext());
     _broadcast();
     onCheckpoint?.call();
   }
 
   @override
   Future<void> setShuffleMode(AudioServiceShuffleMode shuffleMode) async {
+    if (_crossfading || _gaplessStartingIndex != null) {
+      await _cancelCrossfade();
+    }
     logicalQueue.setShuffle(PlaybackShuffleMode.fromAudioService(shuffleMode));
+    unawaited(_prepareNext());
     _broadcast();
     onCheckpoint?.call();
   }
@@ -585,10 +971,21 @@ class LibraryAudioHandler extends BaseAudioHandler {
     _interruptSeek();
     _wantPlayback = false;
     _sourceVersion++;
+    _preloadVersion++;
+    _preparingIndex = null;
     _cancelRecovery();
+    _crossfadeTimer?.cancel();
+    _crossfadeClock?.stop();
+    await _standbyPlayer?.stop();
+    await _standbyPlayer?.dispose();
     for (final subscription in _subscriptions) {
       await subscription.cancel();
     }
     await _indices.close();
+    await _positions.close();
+    await _durations.close();
+    await _playingEvents.close();
+    await _speedEvents.close();
+    await _volumeEvents.close();
   }
 }

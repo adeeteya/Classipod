@@ -5,6 +5,7 @@ import 'package:classipod/core/constants/keys.dart';
 import 'package:classipod/core/models/music_metadata.dart';
 import 'package:classipod/core/models/playback_shuffle_mode.dart';
 import 'package:classipod/core/providers/filtered_audio_files_provider.dart';
+import 'package:classipod/core/providers/shared_preferences_with_cache_provider.dart';
 import 'package:classipod/core/services/playback/library_audio_handler.dart';
 import 'package:classipod/core/services/playback/playback_session.dart';
 import 'package:classipod/core/subsonic/subsonic_controller.dart';
@@ -23,9 +24,21 @@ final audioPlayerProvider = Provider<AudioPlayer>((_) {
   return AudioPlayer();
 });
 
+final standbyAudioPlayerProvider = Provider<AudioPlayer>((_) {
+  return AudioPlayer();
+});
+
 final libraryAudioHandlerProvider = Provider<LibraryAudioHandler>((ref) {
   final handler = LibraryAudioHandler(
     ref.read(audioPlayerProvider),
+    standbyPlayer: ref.read(standbyAudioPlayerProvider),
+    canPreloadSource: (song) {
+      if (!song.isSubsonic) return true;
+      final remote = ref.read(subsonicControllerProvider).value;
+      return remote?.enabled == true &&
+          remote?.signedIn == true &&
+          remote?.config?.id == song.serverId;
+    },
     resolveSource: (song) async {
       if (!song.isSubsonic) return song.toAudioSource() as UriAudioSource;
       final remote = ref.read(subsonicControllerProvider).value;
@@ -38,6 +51,15 @@ final libraryAudioHandlerProvider = Provider<LibraryAudioHandler>((ref) {
       return ref.read(subsonicControllerProvider.notifier).resolve(song);
     },
   );
+  ref.listen(sharedPreferencesWithCacheProvider, (_, next) {
+    if (next.hasValue) {
+      unawaited(
+        handler.setCrossfadeEnabled(
+          ref.read(settingsPreferencesControllerProvider).crossfadeEnabled,
+        ),
+      );
+    }
+  });
   ref.listen(
     subsonicControllerProvider.select(
       (value) => (value.value?.enabled, value.value?.config?.id),
@@ -195,7 +217,7 @@ class AudioPlayerServiceNotifier extends AsyncNotifier<void> {
 
   Future<void> _play() async {
     final handler = ref.read(libraryAudioHandlerProvider);
-    if (ref.read(audioPlayerProvider).playing &&
+    if (handler.player.playing &&
         handler.playbackState.value.errorCode == null &&
         !handler.recovering) {
       return;
@@ -395,9 +417,7 @@ class AudioPlayerServiceNotifier extends AsyncNotifier<void> {
     state = const AsyncLoading();
     state = await AsyncValue.guard(() async {
       final handler = ref.read(libraryAudioHandlerProvider);
-      if (handler.recovering
-          ? handler.wantsPlayback
-          : ref.read(audioPlayerProvider).playing) {
+      if (handler.recovering ? handler.wantsPlayback : handler.player.playing) {
         await pause();
       } else {
         await _play();

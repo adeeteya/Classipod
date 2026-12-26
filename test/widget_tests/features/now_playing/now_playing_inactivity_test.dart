@@ -31,8 +31,22 @@ import 'package:go_router/go_router.dart';
 import 'package:just_audio/just_audio.dart';
 
 class _Handler extends BaseAudioHandler implements LibraryAudioHandler {
+  _Handler(this.player);
+
+  @override
+  final AudioPlayer player;
+
   @override
   Duration get displayPosition => const Duration(seconds: 20);
+
+  @override
+  double get volume => player.volume;
+
+  @override
+  Stream<double> get volumeStream => player.volumeStream;
+
+  @override
+  Future<void> setVolume(double value) => player.setVolume(value);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -210,13 +224,14 @@ void main() {
 
   Future<void> mount(WidgetTester tester, {bool hasLyrics = true}) async {
     audio = _AudioService();
+    final player = _Player();
     container = ProviderContainer(
       overrides: [
         nowPlayingDetailsProvider.overrideWith(() => _Details(hasLyrics)),
         tutorialControllerProvider.overrideWith(_Tutorial.new),
         audioPlayerServiceProvider.overrideWith(() => audio),
-        libraryAudioHandlerProvider.overrideWithValue(_Handler()),
-        audioPlayerProvider.overrideWithValue(_Player()),
+        libraryAudioHandlerProvider.overrideWithValue(_Handler(player)),
+        audioPlayerProvider.overrideWithValue(player),
         settingsPreferencesControllerProvider.overrideWith(_Settings.new),
         deviceButtonsServiceProvider.overrideWith(_Buttons.new),
       ],
@@ -706,7 +721,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  for (final page in [0, 1, 2, 4]) {
+  for (final page in [0, 1, 4]) {
     testWidgets('seek buttons retain playback behavior on page $page', (
       tester,
     ) async {
@@ -721,6 +736,38 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+
+  testWidgets('rating page seek buttons change the current rating', (
+    tester,
+  ) async {
+    await mount(tester);
+    await input(tester, DeviceAction.select);
+    await input(tester, DeviceAction.select);
+    final details =
+        container.read(nowPlayingDetailsProvider.notifier) as _Details;
+
+    await input(tester, DeviceAction.seekForward);
+    await input(tester, DeviceAction.seekBackward);
+
+    expect(details.ratingIncreases, 1);
+    expect(details.ratingDecreases, 1);
+    expect(audio._nextSongCalls, 0);
+    expect(audio._previousSongCalls, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('rating page long press skips to the next song', (tester) async {
+    await mount(tester);
+    await input(tester, DeviceAction.select);
+    await input(tester, DeviceAction.select);
+
+    await input(tester, DeviceAction.seekForwardLongPress);
+    await input(tester, DeviceAction.longPressEnd);
+
+    expect(audio._nextSongCalls, 1);
+    expect(audio._previousSongCalls, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('shuffle selection is applied on inactivity', (tester) async {
     await mount(tester);

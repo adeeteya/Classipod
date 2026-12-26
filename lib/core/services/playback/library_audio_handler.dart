@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:classipod/core/models/music_metadata.dart';
 import 'package:classipod/core/models/playback_shuffle_mode.dart';
 import 'package:classipod/core/services/playback/logical_queue.dart';
@@ -31,6 +32,8 @@ class LibraryAudioHandler extends BaseAudioHandler {
   Duration? _seekTarget;
   bool _crossfadeEnabled;
   bool _crossfading = false;
+  bool _interruptedByAudioSession = false;
+  bool _audioSessionActive = false;
   double _crossfadeProgress = 0;
   Duration? _crossfadeDuration;
   double _volume = 1;
@@ -85,6 +88,7 @@ class LibraryAudioHandler extends BaseAudioHandler {
 
   final Future<UriAudioSource> Function(MusicMetadata)? resolveSource;
   final bool Function(MusicMetadata)? canPreloadSource;
+  final Future<bool> Function(bool)? setAudioSessionActive;
   bool _sourceLoaded = false;
   int _sourceVersion = 0;
   final LogicalQueue logicalQueue = LogicalQueue();
@@ -95,6 +99,8 @@ class LibraryAudioHandler extends BaseAudioHandler {
   final StreamController<double> _speedEvents = StreamController.broadcast();
   final StreamController<double> _volumeEvents = StreamController.broadcast();
   final List<StreamSubscription<dynamic>> _subscriptions = [];
+  final List<StreamSubscription<dynamic>> _audioSessionSubscriptions = [];
+  Future<void> _audioSessionSetup = Future.value();
   List<MusicMetadata> _songs = [];
   Future<void> _pending = Future.value();
   bool _loading = false;
@@ -108,6 +114,9 @@ class LibraryAudioHandler extends BaseAudioHandler {
     bool crossfadeEnabled = false,
     Future<UriAudioSource> Function(MusicMetadata)? resolveSource,
     bool Function(MusicMetadata)? canPreloadSource,
+    Future<bool> Function(bool)? setAudioSessionActive,
+    Stream<AudioInterruptionEvent>? interruptionEvents,
+    Stream<void>? becomingNoisyEvents,
     Duration retryDelay = const Duration(seconds: 3),
   }) {
     return LibraryAudioHandler._(
@@ -116,6 +125,9 @@ class LibraryAudioHandler extends BaseAudioHandler {
       crossfadeEnabled,
       resolveSource: resolveSource,
       canPreloadSource: canPreloadSource,
+      setAudioSessionActive: setAudioSessionActive,
+      interruptionEvents: interruptionEvents,
+      becomingNoisyEvents: becomingNoisyEvents,
       retryDelay: retryDelay,
     );
   }
@@ -126,9 +138,16 @@ class LibraryAudioHandler extends BaseAudioHandler {
     this._crossfadeEnabled, {
     this.resolveSource,
     this.canPreloadSource,
+    this.setAudioSessionActive,
+    Stream<AudioInterruptionEvent>? interruptionEvents,
+    Stream<void>? becomingNoisyEvents,
     required this.retryDelay,
   }) {
     _listenToPlayer(_player);
+    _audioSessionSetup = _listenToAudioSession(
+      interruptionEvents: interruptionEvents,
+      becomingNoisyEvents: becomingNoisyEvents,
+    );
   }
 
   AudioPlayer get player => _player;
@@ -139,6 +158,80 @@ class LibraryAudioHandler extends BaseAudioHandler {
   Stream<bool> get playingStream => _playingEvents.stream;
   Stream<double> get speedStream => _speedEvents.stream;
   Stream<double> get volumeStream => _volumeEvents.stream;
+
+  Future<void> _listenToAudioSession({
+    Stream<AudioInterruptionEvent>? interruptionEvents,
+    Stream<void>? becomingNoisyEvents,
+  }) async {
+    final AudioSession? session;
+    if (interruptionEvents == null || becomingNoisyEvents == null) {
+      try {
+        session = await AudioSession.instance;
+      } catch (error) {
+        debugPrint('Could not listen to audio session: ${error.runtimeType}');
+        return;
+      }
+    } else {
+      session = null;
+    }
+    if (_disposed) return;
+    _audioSessionSubscriptions.add(
+      (interruptionEvents ?? session!.interruptionEventStream).listen(
+        _handleInterruption,
+        onError: _reportError,
+      ),
+    );
+    _audioSessionSubscriptions.add(
+      (becomingNoisyEvents ?? session!.becomingNoisyEventStream).listen(
+        (_) => unawaited(pause()),
+        onError: _reportError,
+      ),
+    );
+  }
+
+  void _handleInterruption(AudioInterruptionEvent event) {
+    if (event.begin) {
+      if ((event.type == AudioInterruptionType.pause ||
+              event.type == AudioInterruptionType.unknown) &&
+          _wantPlayback &&
+          !_interruptedByAudioSession) {
+        _interruptedByAudioSession = true;
+        _audioSessionActive = false;
+        unawaited(_pauseForInterruption().catchError(_reportError));
+      }
+      return;
+    }
+    if (event.type == AudioInterruptionType.pause &&
+        _interruptedByAudioSession) {
+      _interruptedByAudioSession = false;
+      unawaited(play().catchError(_reportError));
+    }
+  }
+
+  Future<void> _pauseForInterruption() {
+    return _serialize(() async {
+      if (!_wantPlayback) return;
+      await _player.pause();
+      await _standbyPlayer?.pause();
+      if (_crossfading) {
+        _crossfadeTimer?.cancel();
+        _crossfadeTimer = null;
+        _crossfadeClock?.stop();
+      }
+      _broadcast();
+    });
+  }
+
+  Future<void> _setAudioSessionActive(bool active) async {
+    if (_audioSessionActive == active) return;
+    final success =
+        await (setAudioSessionActive?.call(active) ??
+            AudioSession.instance.then((session) => session.setActive(active)));
+    if (active && !success) {
+      throw StateError('Audio session could not be activated');
+    }
+    _audioSessionActive = active && success;
+  }
 
   void _listenToPlayer(AudioPlayer source) {
     _subscriptions.add(
@@ -498,6 +591,7 @@ class LibraryAudioHandler extends BaseAudioHandler {
     _restoredSongPending = false;
     _interruptSeek();
     _wantPlayback = false;
+    _interruptedByAudioSession = false;
     _cancelRecovery();
     return _serialize(() async {
       _preloadVersion++;
@@ -505,6 +599,8 @@ class LibraryAudioHandler extends BaseAudioHandler {
       await _cancelCrossfade();
       final hadSongs = _songs.isNotEmpty;
       if (hadSongs) await player.pause();
+      await _standbyPlayer?.pause();
+      await _setAudioSessionActive(false);
       _songs = List.unmodifiable(songs);
       _resetQueue();
       _initialPosition = null;
@@ -675,7 +771,7 @@ class LibraryAudioHandler extends BaseAudioHandler {
       _initialPosition = null;
       if (recovering) _lastPosition = _resumePosition;
       _cancelRecovery();
-      if (startPlaying && _wantPlayback) _startPlayer();
+      if (startPlaying && _wantPlayback) await _startPlayer();
       unawaited(_prepareNext());
     } catch (error) {
       if (version != _sourceVersion) return;
@@ -687,15 +783,17 @@ class LibraryAudioHandler extends BaseAudioHandler {
     }
   }
 
-  void _startPlayer() {
+  Future<void> _startPlayer() async {
+    await _setAudioSessionActive(true);
     _error = null;
     _broadcast();
-    unawaited(player.play().catchError(_reportError));
+    await player.play();
   }
 
   @override
   Future<void> play() {
     _wantPlayback = true;
+    _interruptedByAudioSession = false;
     _retryTimer?.cancel();
     _retryTimer = null;
     return _serialize(() async {
@@ -723,7 +821,7 @@ class LibraryAudioHandler extends BaseAudioHandler {
         unawaited(_standbyPlayer?.play().catchError(_reportError));
       }
       if (_preparedIndex == null) unawaited(_prepareNext());
-      _startPlayer();
+      await _startPlayer();
     });
   }
 
@@ -731,6 +829,7 @@ class LibraryAudioHandler extends BaseAudioHandler {
   Future<void> pause() {
     _interruptSeek();
     _wantPlayback = false;
+    _interruptedByAudioSession = false;
     _retryTimer?.cancel();
     _retryTimer = null;
     return _serialize(() async {
@@ -741,6 +840,7 @@ class LibraryAudioHandler extends BaseAudioHandler {
         _crossfadeClock?.stop();
       }
       await _standbyPlayer?.pause();
+      await _setAudioSessionActive(false);
       _broadcast();
     });
   }
@@ -749,6 +849,7 @@ class LibraryAudioHandler extends BaseAudioHandler {
   Future<void> stop() {
     _interruptSeek();
     _wantPlayback = false;
+    _interruptedByAudioSession = false;
     _retryTimer?.cancel();
     _retryTimer = null;
     _sourceVersion++;
@@ -758,6 +859,7 @@ class LibraryAudioHandler extends BaseAudioHandler {
       await _cancelCrossfade();
       await player.stop();
       await _standbyPlayer?.stop();
+      await _setAudioSessionActive(false);
       _preparedIndex = null;
       _preparedMediaItem = null;
       _broadcast();
@@ -978,6 +1080,11 @@ class LibraryAudioHandler extends BaseAudioHandler {
     _crossfadeClock?.stop();
     await _standbyPlayer?.stop();
     await _standbyPlayer?.dispose();
+    await _setAudioSessionActive(false);
+    await _audioSessionSetup;
+    for (final subscription in _audioSessionSubscriptions) {
+      await subscription.cancel();
+    }
     for (final subscription in _subscriptions) {
       await subscription.cancel();
     }

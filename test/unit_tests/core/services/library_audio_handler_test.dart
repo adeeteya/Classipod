@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:classipod/core/models/music_metadata.dart';
 import 'package:classipod/core/models/playback_shuffle_mode.dart';
 import 'package:classipod/core/providers/filtered_audio_files_provider.dart';
@@ -163,6 +164,33 @@ MusicMetadata song(int index) => MusicMetadata(
 
 Future<void> flushEvents() => Future.delayed(const Duration(milliseconds: 10));
 
+LibraryAudioHandler createTestHandler(
+  AudioPlayer player, {
+  AudioPlayer? standbyPlayer,
+  bool crossfadeEnabled = false,
+  Future<UriAudioSource> Function(MusicMetadata)? resolveSource,
+  bool Function(MusicMetadata)? canPreloadSource,
+  Future<bool> Function(bool)? setAudioSessionActive = _fakeSessionActivation,
+  Duration retryDelay = const Duration(seconds: 3),
+  Stream<AudioInterruptionEvent> interruptionEvents =
+      const Stream<AudioInterruptionEvent>.empty(),
+  Stream<void> becomingNoisyEvents = const Stream<void>.empty(),
+}) {
+  return LibraryAudioHandler(
+    player,
+    standbyPlayer: standbyPlayer,
+    crossfadeEnabled: crossfadeEnabled,
+    resolveSource: resolveSource,
+    canPreloadSource: canPreloadSource,
+    setAudioSessionActive: setAudioSessionActive,
+    interruptionEvents: interruptionEvents,
+    becomingNoisyEvents: becomingNoisyEvents,
+    retryDelay: retryDelay,
+  );
+}
+
+Future<bool> _fakeSessionActivation(bool _) async => true;
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late TestPlayer player;
@@ -171,7 +199,7 @@ void main() {
   setUp(() {
     player = TestPlayer();
     standbyPlayer = null;
-    handler = LibraryAudioHandler(player);
+    handler = createTestHandler(player);
   });
   tearDown(() async {
     await handler.dispose();
@@ -184,7 +212,7 @@ void main() {
     () async {
       standbyPlayer = TestPlayer();
       await handler.dispose();
-      handler = LibraryAudioHandler(player, standbyPlayer: standbyPlayer);
+      handler = createTestHandler(player, standbyPlayer: standbyPlayer);
       await handler.setSongs([song(0), song(1)]);
       await flushEvents();
       expect(standbyPlayer!.loadedIds, ['song-1']);
@@ -200,11 +228,67 @@ void main() {
     },
   );
 
+  test('handles audio focus interruptions for the active deck only', () async {
+    final interruptions = StreamController<AudioInterruptionEvent>.broadcast();
+    addTearDown(interruptions.close);
+    standbyPlayer = TestPlayer();
+    await handler.dispose();
+    handler = createTestHandler(
+      player,
+      standbyPlayer: standbyPlayer,
+      interruptionEvents: interruptions.stream,
+    );
+    await handler.setSongs([song(0), song(1)]);
+    await handler.play();
+
+    interruptions.add(
+      AudioInterruptionEvent(true, AudioInterruptionType.pause),
+    );
+    await flushEvents();
+
+    expect(player.playing, isFalse);
+    expect(standbyPlayer!.playing, isFalse);
+    expect(handler.wantsPlayback, isTrue);
+
+    interruptions.add(
+      AudioInterruptionEvent(false, AudioInterruptionType.pause),
+    );
+    await flushEvents();
+
+    expect(handler.player.playing, isTrue);
+    expect(handler.playbackState.value.playing, isTrue);
+  });
+
+  test('keeps one audio focus session across deck promotions', () async {
+    final sessionChanges = <bool>[];
+    standbyPlayer = TestPlayer();
+    await handler.dispose();
+    handler = createTestHandler(
+      player,
+      standbyPlayer: standbyPlayer,
+      setAudioSessionActive: (active) async {
+        sessionChanges.add(active);
+        return true;
+      },
+    );
+    await handler.setSongs([song(0), song(1)]);
+    await handler.play();
+    player.complete();
+    await flushEvents();
+
+    expect(handler.player, same(standbyPlayer));
+    expect(standbyPlayer!.playing, isTrue);
+    expect(sessionChanges, [true]);
+
+    await handler.pause();
+    expect(sessionChanges, [true, false]);
+  });
+
   test('crossfades into a preloaded next track when enabled', () async {
     standbyPlayer = TestPlayer()..duration = const Duration(milliseconds: 200);
     player.duration = const Duration(milliseconds: 200);
     await handler.dispose();
-    handler = LibraryAudioHandler(
+    handler = createTestHandler(
       player,
       standbyPlayer: standbyPlayer,
       crossfadeEnabled: true,
@@ -324,7 +408,7 @@ void main() {
           ).toMap(),
         );
         await handler.dispose();
-        handler = LibraryAudioHandler(
+        handler = createTestHandler(
           player,
           retryDelay: const Duration(milliseconds: 10),
           resolveSource: (song) async => AudioSource.uri(
@@ -454,7 +538,7 @@ void main() {
       );
       await handler.dispose();
       var offline = true;
-      handler = LibraryAudioHandler(
+      handler = createTestHandler(
         player,
         resolveSource: (_) async {
           if (offline) throw StateError('Failed host lookup');
@@ -520,7 +604,7 @@ void main() {
     'blocked HTTP reports HTTPS guidance without stream credentials',
     () async {
       await handler.dispose();
-      handler = LibraryAudioHandler(
+      handler = createTestHandler(
         player,
         resolveSource: (_) async => AudioSource.uri(
           Uri.parse('http://example.test/rest/stream.view?t=secret'),
@@ -577,7 +661,7 @@ void main() {
       await handler.dispose();
       var resolutions = 0;
       final blockedLocal = Completer<UriAudioSource>();
-      handler = LibraryAudioHandler(
+      handler = createTestHandler(
         player,
         resolveSource: (metadata) {
           resolutions++;
@@ -612,7 +696,7 @@ void main() {
     'network interruption is reported and Play retries the current stream',
     () async {
       await handler.dispose();
-      handler = LibraryAudioHandler(
+      handler = createTestHandler(
         player,
         resolveSource: (_) async => AudioSource.uri(
           Uri.parse('https://example.test/stream?t=secret'),
@@ -658,7 +742,7 @@ void main() {
 
   test('generic Android source failure auto resumes from checkpoint', () async {
     await handler.dispose();
-    handler = LibraryAudioHandler(
+    handler = createTestHandler(
       player,
       retryDelay: const Duration(milliseconds: 30),
       resolveSource: (_) async => AudioSource.uri(
@@ -697,7 +781,7 @@ void main() {
 
   test('pause cancels retry and Play resumes from retained position', () async {
     await handler.dispose();
-    handler = LibraryAudioHandler(
+    handler = createTestHandler(
       player,
       retryDelay: const Duration(milliseconds: 30),
       resolveSource: (_) async => AudioSource.uri(
@@ -732,7 +816,7 @@ void main() {
     'failed unresolved seek releases retry queue at requested position',
     () async {
       await handler.dispose();
-      handler = LibraryAudioHandler(
+      handler = createTestHandler(
         player,
         retryDelay: const Duration(milliseconds: 30),
         resolveSource: (_) async => AudioSource.uri(
@@ -821,7 +905,7 @@ void main() {
   test('remote sources resolve lazily and removal stops playback', () async {
     await handler.dispose();
     var resolutions = 0;
-    handler = LibraryAudioHandler(
+    handler = createTestHandler(
       player,
       resolveSource: (song) async {
         resolutions++;

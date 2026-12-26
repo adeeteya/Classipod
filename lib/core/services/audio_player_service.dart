@@ -21,11 +21,17 @@ import 'package:hive_ce/hive.dart';
 import 'package:just_audio/just_audio.dart';
 
 final audioPlayerProvider = Provider<AudioPlayer>((_) {
-  return AudioPlayer();
+  return AudioPlayer(
+    handleInterruptions: false,
+    handleAudioSessionActivation: false,
+  );
 });
 
 final standbyAudioPlayerProvider = Provider<AudioPlayer>((_) {
-  return AudioPlayer();
+  return AudioPlayer(
+    handleInterruptions: false,
+    handleAudioSessionActivation: false,
+  );
 });
 
 final libraryAudioHandlerProvider = Provider<LibraryAudioHandler>((ref) {

@@ -13,6 +13,7 @@ dependencies:
   audio_service: ^0.18.19
   audio_service_mpris: ^0.2.1
   audio_service_win: ^0.0.3
+  audio_session: ^0.2.4
   battery_plus: ^7.1.2
   crypto: ^3.0.7
   cupertino_icons: ^2.0.0

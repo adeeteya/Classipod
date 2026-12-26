@@ -30,10 +30,9 @@ class _VolumeBarState extends ConsumerState<VolumeBar> {
           .read(settingsPreferencesControllerProvider)
           .volumeMode;
       if (volumeMode == VolumeMode.app) {
-        _volumeSubscription = ref
-            .read(audioPlayerProvider)
-            .volumeStream
-            .listen(_updateVolume);
+        final handler = ref.read(libraryAudioHandlerProvider);
+        _updateVolume(handler.volume);
+        _volumeSubscription = handler.volumeStream.listen(_updateVolume);
       } else {
         _volumeSubscription = VolumeController.instance.addListener(
           _updateVolume,

@@ -24,12 +24,19 @@ class TestPlayer extends Fake implements AudioPlayer {
   final playingEvents = StreamController<bool>.broadcast();
   final errors = StreamController<PlayerException>.broadcast();
   final positions = StreamController<Duration>.broadcast();
+  final durations = StreamController<Duration?>.broadcast();
+  final speeds = StreamController<double>.broadcast();
   final loadedIds = <String>[];
   bool failLoad = false;
   PlayerException? loadError;
   Completer<void>? blockedSeek;
   bool rejectPause = false;
   int sourceCount = 0;
+  @override
+  Duration? duration = const Duration(seconds: 10);
+  @override
+  double volume = 1;
+  final volumeHistory = <double>[];
 
   @override
   bool playing = false;
@@ -48,9 +55,13 @@ class TestPlayer extends Fake implements AudioPlayer {
   @override
   Stream<Duration> get positionStream => positions.stream;
   @override
+  Stream<Duration?> get durationStream => durations.stream;
+  @override
   Stream<ProcessingState> get processingStateStream => states.stream;
   @override
   Stream<bool> get playingStream => playingEvents.stream;
+  @override
+  Stream<double> get speedStream => speeds.stream;
 
   @override
   Future<Duration?> setAudioSource(
@@ -73,6 +84,12 @@ class TestPlayer extends Fake implements AudioPlayer {
   Future<void> clearAudioSources() async {
     sourceCount = 0;
     processingState = ProcessingState.idle;
+  }
+
+  @override
+  Future<void> setVolume(double volume) async {
+    this.volume = volume;
+    volumeHistory.add(volume);
   }
 
   @override
@@ -102,6 +119,9 @@ class TestPlayer extends Fake implements AudioPlayer {
     states.add(processingState);
   }
 
+  @override
+  Future<void> dispose() async {}
+
   void complete() {
     processingState = ProcessingState.completed;
     states.add(processingState);
@@ -112,6 +132,8 @@ class TestPlayer extends Fake implements AudioPlayer {
     await playingEvents.close();
     await errors.close();
     await positions.close();
+    await durations.close();
+    await speeds.close();
   }
 }
 
@@ -144,14 +166,67 @@ Future<void> flushEvents() => Future.delayed(const Duration(milliseconds: 10));
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late TestPlayer player;
+  TestPlayer? standbyPlayer;
   late LibraryAudioHandler handler;
   setUp(() {
     player = TestPlayer();
+    standbyPlayer = null;
     handler = LibraryAudioHandler(player);
   });
   tearDown(() async {
     await handler.dispose();
     await player.close();
+    await standbyPlayer?.close();
+  });
+
+  test(
+    'preloads and promotes the next track at the current track boundary',
+    () async {
+      standbyPlayer = TestPlayer();
+      await handler.dispose();
+      handler = LibraryAudioHandler(player, standbyPlayer: standbyPlayer);
+      await handler.setSongs([song(0), song(1)]);
+      await flushEvents();
+      expect(standbyPlayer!.loadedIds, ['song-1']);
+
+      await handler.play();
+      player.complete();
+      await flushEvents();
+
+      expect(handler.currentIndex, 1);
+      expect(handler.player, same(standbyPlayer));
+      expect(standbyPlayer!.playing, isTrue);
+      expect(standbyPlayer!.loadedIds, ['song-1']);
+    },
+  );
+
+  test('crossfades into a preloaded next track when enabled', () async {
+    standbyPlayer = TestPlayer()..duration = const Duration(milliseconds: 200);
+    player.duration = const Duration(milliseconds: 200);
+    await handler.dispose();
+    handler = LibraryAudioHandler(
+      player,
+      standbyPlayer: standbyPlayer,
+      crossfadeEnabled: true,
+    );
+    await handler.setSongs([song(0), song(1)]);
+    await flushEvents();
+    await handler.play();
+    player.positions.add(const Duration(milliseconds: 100));
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+
+    expect(handler.currentIndex, 1);
+    expect(handler.player, same(standbyPlayer));
+    expect(player.volume, 0);
+    expect(standbyPlayer!.volume, 1);
+    expect(
+      player.volumeHistory.any((volume) => volume > 0 && volume < 1),
+      isTrue,
+    );
+    expect(
+      standbyPlayer!.volumeHistory.any((volume) => volume > 0 && volume < 1),
+      isTrue,
+    );
   });
 
   test(
@@ -425,6 +500,9 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           audioPlayerProvider.overrideWithValue(player),
+          standbyAudioPlayerProvider.overrideWithValue(
+            standbyPlayer = TestPlayer(),
+          ),
           localLibraryProvider.overrideWith((_) async {
             discoveries++;
             return [];

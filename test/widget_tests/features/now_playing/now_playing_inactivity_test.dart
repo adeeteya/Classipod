@@ -31,8 +31,22 @@ import 'package:go_router/go_router.dart';
 import 'package:just_audio/just_audio.dart';
 
 class _Handler extends BaseAudioHandler implements LibraryAudioHandler {
+  _Handler(this.player);
+
+  @override
+  final AudioPlayer player;
+
   @override
   Duration get displayPosition => const Duration(seconds: 20);
+
+  @override
+  double get volume => player.volume;
+
+  @override
+  Stream<double> get volumeStream => player.volumeStream;
+
+  @override
+  Future<void> setVolume(double value) => player.setVolume(value);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -210,13 +224,14 @@ void main() {
 
   Future<void> mount(WidgetTester tester, {bool hasLyrics = true}) async {
     audio = _AudioService();
+    final player = _Player();
     container = ProviderContainer(
       overrides: [
         nowPlayingDetailsProvider.overrideWith(() => _Details(hasLyrics)),
         tutorialControllerProvider.overrideWith(_Tutorial.new),
         audioPlayerServiceProvider.overrideWith(() => audio),
-        libraryAudioHandlerProvider.overrideWithValue(_Handler()),
-        audioPlayerProvider.overrideWithValue(_Player()),
+        libraryAudioHandlerProvider.overrideWithValue(_Handler(player)),
+        audioPlayerProvider.overrideWithValue(player),
         settingsPreferencesControllerProvider.overrideWith(_Settings.new),
         deviceButtonsServiceProvider.overrideWith(_Buttons.new),
       ],

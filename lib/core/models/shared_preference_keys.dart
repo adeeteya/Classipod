@@ -14,6 +14,7 @@ enum SharedPreferencesKeys {
   immersiveMode,
   showCoverFlowRatings,
   allowFileModification,
+  crossfadeEnabled,
   hideLocalMusic,
   preventDuplicateTracks,
   isMenuFirstTime,

@@ -78,6 +78,7 @@ class SettingsPreferencesControllerNotifier
           .getShowCoverFlowRatings(),
       allowFileModification: settingsPreferencesRepository
           .getAllowFileModification(),
+      crossfadeEnabled: settingsPreferencesRepository.getCrossfadeEnabled(),
     );
   }
 
@@ -337,6 +338,15 @@ class SettingsPreferencesControllerNotifier
         );
   }
 
+  Future<void> toggleCrossfade() async {
+    final enabled = !state.crossfadeEnabled;
+    await ref
+        .read(settingsPreferencesRepositoryProvider)
+        .setCrossfadeEnabled(enabled: enabled);
+    state = state.copyWith(crossfadeEnabled: enabled);
+    await ref.read(libraryAudioHandlerProvider).setCrossfadeEnabled(enabled);
+  }
+
   Future<void> toggleAllowFileModification() async {
     if (state.allowFileModification) {
       state = state.copyWith(allowFileModification: false);
@@ -426,14 +436,19 @@ class SettingsPreferencesControllerNotifier
     await ref
         .read(settingsPreferencesRepositoryProvider)
         .setAllowFileModification(allowFileModification: false);
+    await ref
+        .read(settingsPreferencesRepositoryProvider)
+        .setCrossfadeEnabled(enabled: false);
+    await ref.read(libraryAudioHandlerProvider).setCrossfadeEnabled(false);
     ref.invalidateSelf();
   }
 
   Future<void> increaseVolume() async {
     if (state.volumeMode == VolumeMode.app) {
-      final double currentVolume = ref.read(audioPlayerProvider).volume;
+      final handler = ref.read(libraryAudioHandlerProvider);
+      final double currentVolume = handler.volume;
       if (currentVolume < 1) {
-        await ref.read(audioPlayerProvider).setVolume(currentVolume + 0.05);
+        await handler.setVolume(currentVolume + 0.05);
       }
     } else {
       final double currentVolume = await VolumeController.instance.getVolume();
@@ -447,12 +462,13 @@ class SettingsPreferencesControllerNotifier
 
   Future<void> decreaseVolume() async {
     if (state.volumeMode == VolumeMode.app) {
-      final double currentVolume = ref.read(audioPlayerProvider).volume;
+      final handler = ref.read(libraryAudioHandlerProvider);
+      final double currentVolume = handler.volume;
       if (currentVolume > 0) {
         if (currentVolume <= 0.05) {
-          await ref.read(audioPlayerProvider).setVolume(0);
+          await handler.setVolume(0);
         } else {
-          await ref.read(audioPlayerProvider).setVolume(currentVolume - 0.05);
+          await handler.setVolume(currentVolume - 0.05);
         }
       }
     } else {

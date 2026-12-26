@@ -135,6 +135,13 @@ class SettingsPreferencesRepository {
         false;
   }
 
+  bool getCrossfadeEnabled() {
+    return _sharedPreferencesWithCache.getBool(
+          SharedPreferencesKeys.crossfadeEnabled.name,
+        ) ??
+        false;
+  }
+
   Future<void> setLanguageLocaleCode({
     required String languageLocaleCode,
   }) async {
@@ -242,6 +249,13 @@ class SettingsPreferencesRepository {
     return _sharedPreferencesWithCache.setBool(
       SharedPreferencesKeys.allowFileModification.name,
       allowFileModification,
+    );
+  }
+
+  Future<void> setCrossfadeEnabled({required bool enabled}) {
+    return _sharedPreferencesWithCache.setBool(
+      SharedPreferencesKeys.crossfadeEnabled.name,
+      enabled,
     );
   }
 }

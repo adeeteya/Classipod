@@ -20,6 +20,7 @@ class SettingsPreferencesModel {
   final bool immersiveMode;
   final bool showCoverFlowRatings;
   final bool allowFileModification;
+  final bool crossfadeEnabled;
   final bool fetchOnlineMusic;
   final AppTheme appTheme;
   final CoverFlowAppearance coverFlowAppearance;
@@ -38,6 +39,7 @@ class SettingsPreferencesModel {
     required this.immersiveMode,
     this.showCoverFlowRatings = false,
     this.allowFileModification = false,
+    this.crossfadeEnabled = false,
     required this.appTheme,
     this.fetchOnlineMusic = false,
     this.coverFlowAppearance = CoverFlowAppearance.original,
@@ -57,6 +59,7 @@ class SettingsPreferencesModel {
     bool? immersiveMode,
     bool? showCoverFlowRatings,
     bool? allowFileModification,
+    bool? crossfadeEnabled,
     bool? fetchOnlineMusic,
     AppTheme? appTheme,
     CoverFlowAppearance? coverFlowAppearance,
@@ -77,6 +80,7 @@ class SettingsPreferencesModel {
       showCoverFlowRatings: showCoverFlowRatings ?? this.showCoverFlowRatings,
       allowFileModification:
           allowFileModification ?? this.allowFileModification,
+      crossfadeEnabled: crossfadeEnabled ?? this.crossfadeEnabled,
       appTheme: appTheme ?? this.appTheme,
       coverFlowAppearance: coverFlowAppearance ?? this.coverFlowAppearance,
       fetchOnlineMusic: fetchOnlineMusic ?? this.fetchOnlineMusic,
@@ -99,6 +103,7 @@ class SettingsPreferencesModel {
         other.immersiveMode == immersiveMode &&
         other.showCoverFlowRatings == showCoverFlowRatings &&
         other.allowFileModification == allowFileModification &&
+        other.crossfadeEnabled == crossfadeEnabled &&
         other.fetchOnlineMusic == fetchOnlineMusic &&
         other.appTheme == appTheme &&
         other.coverFlowAppearance == coverFlowAppearance;
@@ -119,6 +124,7 @@ class SettingsPreferencesModel {
     immersiveMode,
     showCoverFlowRatings,
     allowFileModification,
+    crossfadeEnabled,
     appTheme,
     fetchOnlineMusic,
     coverFlowAppearance,

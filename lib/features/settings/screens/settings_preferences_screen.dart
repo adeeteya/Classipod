@@ -33,6 +33,7 @@ enum _SettingsDisplayItems {
   immersiveMode,
   showCoverFlowRatings,
   allowFileModification,
+  crossfade,
   showAppTutorial,
   librarySettings,
   resetSettings,
@@ -74,6 +75,8 @@ enum _SettingsDisplayItems {
         return context.localization.showCoverFlowRatingsSettingTitle;
       case allowFileModification:
         return context.localization.allowFileModificationSettingTitle;
+      case crossfade:
+        return context.localization.crossfadeSettingTitle;
       case showAppTutorial:
         return context.localization.showAppTutorialSettingTitle;
       case librarySettings:
@@ -185,6 +188,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
             .read(settingsPreferencesControllerProvider.notifier)
             .toggleAllowFileModification();
         break;
+      case _SettingsDisplayItems.crossfade:
+        await ref
+            .read(settingsPreferencesControllerProvider.notifier)
+            .toggleCrossfade();
+        break;
       case _SettingsDisplayItems.showAppTutorial:
         await ref
             .read(settingsPreferencesControllerProvider.notifier)
@@ -226,6 +234,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
         return settingsState.showCoverFlowRatings;
       case _SettingsDisplayItems.allowFileModification:
         return settingsState.allowFileModification;
+      case _SettingsDisplayItems.crossfade:
+        return settingsState.crossfadeEnabled;
       default:
         return null;
     }

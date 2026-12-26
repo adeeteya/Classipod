@@ -25,7 +25,6 @@ final nowPlayingDetailsProvider =
 class NowPlayingDetailsNotifier extends Notifier<NowPlayingModel> {
   @override
   NowPlayingModel build() {
-    final player = ref.read(audioPlayerProvider);
     final handler = ref.read(libraryAudioHandlerProvider);
     final subscriptions = <StreamSubscription<dynamic>>[];
     subscriptions.add(
@@ -43,7 +42,7 @@ class NowPlayingDetailsNotifier extends Notifier<NowPlayingModel> {
     );
 
     subscriptions.add(
-      player.playingStream.listen((isPlaying) {
+      handler.playingStream.listen((isPlaying) {
         if (isPlaying != state.isPlaying) {
           state = state.copyWith(isPlaying: isPlaying);
         }
@@ -94,7 +93,7 @@ class NowPlayingDetailsNotifier extends Notifier<NowPlayingModel> {
 
     return NowPlayingModel(
       currentIndex: 0,
-      isPlaying: false,
+      isPlaying: handler.player.playing,
       nowPlayingType: NowPlayingType.songs,
       metadataList: [],
       loopMode: LoopMode.off,

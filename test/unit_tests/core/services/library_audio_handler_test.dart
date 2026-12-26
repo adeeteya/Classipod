@@ -31,6 +31,7 @@ class TestPlayer extends Fake implements AudioPlayer {
   bool failLoad = false;
   PlayerException? loadError;
   Completer<void>? blockedSeek;
+  Completer<void>? blockedPlay;
   bool rejectPause = false;
   int sourceCount = 0;
   @override
@@ -97,6 +98,7 @@ class TestPlayer extends Fake implements AudioPlayer {
   Future<void> play() async {
     playing = true;
     playingEvents.add(true);
+    await blockedPlay?.future;
   }
 
   @override
@@ -104,6 +106,9 @@ class TestPlayer extends Fake implements AudioPlayer {
     if (rejectPause) throw StateError('Native session unavailable');
     playing = false;
     playingEvents.add(false);
+    if (blockedPlay != null && !blockedPlay!.isCompleted) {
+      blockedPlay!.complete();
+    }
   }
 
   @override
@@ -282,6 +287,20 @@ void main() {
 
     await handler.pause();
     expect(sessionChanges, [true, false]);
+  });
+
+  test('pause is not blocked by the active player play future', () async {
+    player.blockedPlay = Completer<void>();
+    await handler.setSongs([song(0)]);
+
+    await handler.play().timeout(const Duration(seconds: 1));
+    await handler
+        .seek(const Duration(seconds: 5))
+        .timeout(const Duration(seconds: 1));
+    expect(player.position, const Duration(seconds: 5));
+    await handler.pause().timeout(const Duration(seconds: 1));
+
+    expect(player.playing, isFalse);
   });
 
   test('crossfades into a preloaded next track when enabled', () async {

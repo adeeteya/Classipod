@@ -787,7 +787,7 @@ class LibraryAudioHandler extends BaseAudioHandler {
     await _setAudioSessionActive(true);
     _error = null;
     _broadcast();
-    await player.play();
+    unawaited(player.play().catchError(_reportError));
   }
 
   @override

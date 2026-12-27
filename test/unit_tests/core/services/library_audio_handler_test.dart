@@ -283,11 +283,35 @@ void main() {
 
     expect(handler.player, same(standbyPlayer));
     expect(standbyPlayer!.playing, isTrue);
-    expect(sessionChanges, [true]);
+    expect(sessionChanges, [true, true]);
 
     await handler.pause();
-    expect(sessionChanges, [true, false]);
+    expect(sessionChanges, [true, true, false]);
   });
+
+  test(
+    'first and following gapless transitions keep audio output enabled',
+    () async {
+      standbyPlayer = TestPlayer();
+      await handler.dispose();
+      handler = createTestHandler(player, standbyPlayer: standbyPlayer);
+      await handler.setSongs([song(0), song(1), song(2)]);
+      await flushEvents();
+      await handler.play();
+
+      for (var index = 1; index <= 2; index++) {
+        final outgoing = handler.player as TestPlayer;
+        outgoing.positions.add(const Duration(milliseconds: 9950));
+        await flushEvents();
+        outgoing.complete();
+        await flushEvents();
+
+        expect(handler.currentIndex, index);
+        expect(handler.player.playing, isTrue);
+        expect(handler.player.volume, 1);
+      }
+    },
+  );
 
   test('pause is not blocked by the active player play future', () async {
     player.blockedPlay = Completer<void>();
@@ -312,7 +336,7 @@ void main() {
       standbyPlayer: standbyPlayer,
       crossfadeEnabled: true,
     );
-    await handler.setSongs([song(0), song(1)]);
+    await handler.setSongs([song(0), song(1), song(2)]);
     await flushEvents();
     await handler.play();
     player.positions.add(const Duration(milliseconds: 100));
@@ -330,6 +354,15 @@ void main() {
       standbyPlayer!.volumeHistory.any((volume) => volume > 0 && volume < 1),
       isTrue,
     );
+
+    await flushEvents();
+    final secondTrack = handler.player as TestPlayer;
+    secondTrack.positions.add(const Duration(milliseconds: 100));
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+
+    expect(handler.currentIndex, 2);
+    expect(handler.player.playing, isTrue);
+    expect(handler.player.volume, 1);
   });
 
   test(

@@ -222,8 +222,8 @@ class LibraryAudioHandler extends BaseAudioHandler {
     });
   }
 
-  Future<void> _setAudioSessionActive(bool active) async {
-    if (_audioSessionActive == active) return;
+  Future<void> _setAudioSessionActive(bool active, {bool force = false}) async {
+    if (!force && _audioSessionActive == active) return;
     final success =
         await (setAudioSessionActive?.call(active) ??
             AudioSession.instance.then((session) => session.setActive(active)));
@@ -462,6 +462,7 @@ class LibraryAudioHandler extends BaseAudioHandler {
     _crossfading = false;
     _crossfadeProgress = 0;
     if (_wantPlayback) {
+      await _setAudioSessionActive(true, force: true);
       if (!wasCrossfading) {
         await incoming.setVolume(_volume);
         if (!incoming.playing) {
@@ -784,7 +785,7 @@ class LibraryAudioHandler extends BaseAudioHandler {
   }
 
   Future<void> _startPlayer() async {
-    await _setAudioSessionActive(true);
+    await _setAudioSessionActive(true, force: true);
     _error = null;
     _broadcast();
     unawaited(player.play().catchError(_reportError));

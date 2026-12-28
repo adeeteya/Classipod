@@ -8,7 +8,24 @@ import 'package:classipod/core/utils/album_order.dart';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 
+/// The track already handed to the platform playlist behind the current one.
+typedef _UpcomingTrack = ({
+  int index,
+  int playerIndex,
+  String identity,
+  MediaItem item,
+});
+
 class LibraryAudioHandler extends BaseAudioHandler {
+  /// How close to its end a track must be for a platform error to belong to
+  /// the upcoming track, which is prepared while the current one drains.
+  static const Duration _upcomingErrorWindow = Duration(seconds: 2);
+
+  /// Other platforms use different audio backends and keep loading each track
+  /// after the previous one completes.
+  static bool get _joinsTracks =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
   final AudioPlayer player;
   final Duration retryDelay;
   Timer? _retryTimer;
@@ -73,6 +90,8 @@ class LibraryAudioHandler extends BaseAudioHandler {
   final Future<UriAudioSource> Function(MusicMetadata)? resolveSource;
   bool _sourceLoaded = false;
   int _sourceVersion = 0;
+  int _playerIndex = 0;
+  _UpcomingTrack? _upcoming;
   final LogicalQueue logicalQueue = LogicalQueue();
   final StreamController<int?> _indices = StreamController.broadcast();
   final List<StreamSubscription<dynamic>> _subscriptions = [];
@@ -103,7 +122,12 @@ class LibraryAudioHandler extends BaseAudioHandler {
         _broadcast();
       }),
     );
-    _subscriptions.add(player.playbackEventStream.listen((_) => _broadcast()));
+    _subscriptions.add(
+      player.playbackEventStream.listen((event) {
+        _followPlatformTransition(event.currentIndex);
+        _broadcast();
+      }),
+    );
     _subscriptions.add(player.playingStream.listen((_) => _broadcast()));
     _subscriptions.add(
       player.processingStateStream.distinct().listen((processing) {
@@ -127,22 +151,119 @@ class LibraryAudioHandler extends BaseAudioHandler {
         }
       }),
     );
-    _subscriptions.add(player.errorStream.listen(_reportError));
+    _subscriptions.add(player.errorStream.listen(_handlePlayerError));
   }
 
   Stream<int?> get indexStream => _indices.stream;
   int? get currentIndex => _songs.isEmpty ? null : logicalQueue.index;
 
-  Future<void> _serialize(Future<void> Function() action) {
+  Future<void> _serialize(
+    Future<void> Function() action, {
+    bool checkpoint = true,
+  }) {
     final result = _pending.then((_) async {
       try {
         await action();
       } finally {
-        onCheckpoint?.call();
+        if (checkpoint) onCheckpoint?.call();
       }
     });
     _pending = result.catchError((Object _) {});
     return result;
+  }
+
+  /// Keeps the next local track queued in the platform playlist, so the
+  /// platform joins both tracks itself instead of reloading between them.
+  ///
+  /// Only one track is queued ahead to keep large libraries cheap. Subsonic
+  /// tracks still load on demand because resolving them may prompt a sign-in.
+  Future<void> _syncUpcoming() async {
+    if (!_joinsTracks || _disposed || !_sourceLoaded || _songs.isEmpty) return;
+    final index = logicalQueue.next(automatic: true);
+    final song = index == null || _songs[index].isSubsonic
+        ? null
+        : _songs[index];
+    final queued = _upcoming;
+    if (queued != null && index != null && queued.identity == song?.identity) {
+      _upcoming = (
+        index: index,
+        playerIndex: queued.playerIndex,
+        identity: queued.identity,
+        item: queued.item,
+      );
+      return;
+    }
+    _upcoming = null;
+    try {
+      if (queued != null) {
+        await player.removeAudioSourceRange(
+          queued.playerIndex,
+          queued.playerIndex + 1,
+        );
+      }
+      if (index == null || song == null) return;
+      final source = song.toAudioSource() as UriAudioSource;
+      // Commit before the platform call: it may advance while adding the track.
+      _upcoming = (
+        index: index,
+        playerIndex: _playerIndex + 1,
+        identity: song.identity,
+        item: source.tag as MediaItem,
+      );
+      await player.addAudioSource(source);
+    } catch (error) {
+      // Completion still loads the next track, only without joining it.
+      _upcoming = null;
+      debugPrint('Could not queue the next track: ${error.runtimeType}');
+    }
+  }
+
+  /// Queueing ahead changes nothing the session stores, so it never saves one.
+  void _scheduleUpcomingSync() =>
+      unawaited(_serialize(_syncUpcoming, checkpoint: false));
+
+  /// Mirrors a track change that the platform made on its own.
+  void _followPlatformTransition(int? playerIndex) {
+    final upcoming = _upcoming;
+    if (upcoming == null || playerIndex != upcoming.playerIndex) return;
+    _upcoming = null;
+    _playerIndex = upcoming.playerIndex;
+    logicalQueue.index = upcoming.index;
+    _lastPosition = Duration.zero;
+    _restoredSongPending = false;
+    _indices.add(upcoming.index);
+    _publishMediaItem(upcoming.item);
+    onCheckpoint?.call();
+    _scheduleUpcomingSync();
+  }
+
+  void _publishMediaItem(MediaItem item) {
+    mediaItem.add(
+      item.copyWith(
+        id: 'classipod-current',
+        extras: {...?item.extras, 'songId': item.id},
+      ),
+    );
+  }
+
+  void _handlePlayerError(PlayerException error) {
+    final upcoming = _upcoming;
+    final duration = player.duration;
+    if (upcoming == null ||
+        duration == null ||
+        duration - _lastPosition > _upcomingErrorWindow) {
+      _reportError(error);
+      return;
+    }
+    // Load the upcoming track directly so a failure is reported against it.
+    _upcoming = null;
+    final version = _sourceVersion;
+    unawaited(
+      _serialize(() async {
+        if (version != _sourceVersion) return;
+        await _load(upcoming.index, startPlaying: true);
+      }).catchError((Object _) {}),
+    );
   }
 
   void _resetQueue({int initialIndex = 0}) {
@@ -177,6 +298,7 @@ class LibraryAudioHandler extends BaseAudioHandler {
     return _serialize(() async {
       final hadSongs = _songs.isNotEmpty;
       if (hadSongs) await player.pause();
+      _upcoming = null;
       _songs = List.unmodifiable(songs);
       _resetQueue();
       _initialPosition = null;
@@ -251,7 +373,9 @@ class LibraryAudioHandler extends BaseAudioHandler {
       _resetQueue(initialIndex: nextIndex < 0 ? 0 : nextIndex);
       if (nextIndex >= 0) {
         _indices.add(nextIndex);
+        await _syncUpcoming();
       } else {
+        _upcoming = null;
         _initialPosition = null;
         _lastPosition = Duration.zero;
         await player.stop();
@@ -277,6 +401,7 @@ class LibraryAudioHandler extends BaseAudioHandler {
       _lastPosition = initialPosition;
     }
     _loading = true;
+    _upcoming = null;
     final version = _sourceVersion;
     _error = null;
     try {
@@ -301,13 +426,8 @@ class LibraryAudioHandler extends BaseAudioHandler {
           ? _songs[index].toAudioSource() as UriAudioSource
           : await resolveSource!(_songs[index]);
       if (version != _sourceVersion) return;
-      final item = source.tag as MediaItem;
-      mediaItem.add(
-        item.copyWith(
-          id: 'classipod-current',
-          extras: {...?item.extras, 'songId': item.id},
-        ),
-      );
+      _publishMediaItem(source.tag as MediaItem);
+      _playerIndex = 0;
       await player.setAudioSource(
         source,
         preload: preload,
@@ -319,6 +439,7 @@ class LibraryAudioHandler extends BaseAudioHandler {
       if (recovering) _lastPosition = _resumePosition;
       _cancelRecovery();
       if (startPlaying && _wantPlayback) _startPlayer();
+      _scheduleUpcomingSync();
     } catch (error) {
       if (version != _sourceVersion) return;
       _reportError(error);
@@ -450,6 +571,7 @@ class LibraryAudioHandler extends BaseAudioHandler {
     };
     _broadcast();
     onCheckpoint?.call();
+    _scheduleUpcomingSync();
   }
 
   @override
@@ -457,6 +579,7 @@ class LibraryAudioHandler extends BaseAudioHandler {
     logicalQueue.setShuffle(PlaybackShuffleMode.fromAudioService(shuffleMode));
     _broadcast();
     onCheckpoint?.call();
+    _scheduleUpcomingSync();
   }
 
   void _reportError(Object error) {

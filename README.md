@@ -45,6 +45,7 @@ a music subscription, offline server downloads, or server playlist syncing.
 - ⏮️ Skip tracks, seek forward or backward, and adjust volume in the app.
 - 🔀 Shuffle songs or whole albums, keeping album tracks in disc/track order.
 - ➰ Repeat one song or the current queue.
+- 🎼 Play consecutive local songs without a gap on Android.
 - 💾 Restore the previous queue and selected song after reopening, paused at
   the beginning of the song.
 - 💤 Set a sleep timer for 15, 30, 45, or 60 minutes, or the end of the song.

@@ -104,7 +104,10 @@ class SleepTimerController extends Notifier<SleepTimerState> {
     _currentIndexSubscription = _playback.currentIndexStream.listen(
       _handleCurrentIndex,
     );
+    // Joined tracks report the next duration and position before the index
+    // event arrives; keep the finished track's values to recognize its end.
     _durationSubscription = _playback.durationStream.listen((duration) {
+      if (_playback.currentIndex != _targetIndex) return;
       _lastDuration = duration;
       _scheduleEndOfSong();
     });
@@ -112,6 +115,7 @@ class SleepTimerController extends Notifier<SleepTimerState> {
       _scheduleEndOfSong();
     });
     _positionSubscription = _playback.positionStream.listen((position) {
+      if (_playback.currentIndex != _targetIndex) return;
       _lastPosition = position;
       _scheduleEndOfSong();
     });

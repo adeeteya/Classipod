@@ -14,6 +14,7 @@ import 'package:classipod/core/services/playback/logical_queue.dart';
 import 'package:classipod/core/services/playback/playback_session.dart';
 import 'package:classipod/features/now_playing/models/now_playing_model.dart';
 import 'package:classipod/features/now_playing/provider/now_playing_details_provider.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce/hive.dart';
@@ -24,13 +25,21 @@ class TestPlayer extends Fake implements AudioPlayer {
   final playingEvents = StreamController<bool>.broadcast();
   final errors = StreamController<PlayerException>.broadcast();
   final positions = StreamController<Duration>.broadcast();
+  final playbackEvents = StreamController<PlaybackEvent>.broadcast();
   final loadedIds = <String>[];
+  final playlist = <String>[];
   bool failLoad = false;
   PlayerException? loadError;
   Completer<void>? blockedSeek;
   bool rejectPause = false;
-  int sourceCount = 0;
+  int get sourceCount => playlist.length;
+  int platformIndex = 0;
 
+  /// Tracks queued behind the current one.
+  List<String> get upcomingIds => playlist.skip(platformIndex + 1).toList();
+
+  @override
+  Duration? duration = const Duration(seconds: 10);
   @override
   bool playing = false;
   @override
@@ -42,7 +51,7 @@ class TestPlayer extends Fake implements AudioPlayer {
   @override
   double get speed => 1;
   @override
-  Stream<PlaybackEvent> get playbackEventStream => const Stream.empty();
+  Stream<PlaybackEvent> get playbackEventStream => playbackEvents.stream;
   @override
   Stream<PlayerException> get errorStream => errors.stream;
   @override
@@ -61,8 +70,12 @@ class TestPlayer extends Fake implements AudioPlayer {
   }) async {
     if (loadError != null) throw loadError!;
     if (failLoad) throw StateError('unreadable track');
-    sourceCount = 1;
-    loadedIds.add(((source as UriAudioSource).tag as MediaItem).id);
+    final id = ((source as UriAudioSource).tag as MediaItem).id;
+    loadedIds.add(id);
+    playlist
+      ..clear()
+      ..add(id);
+    platformIndex = 0;
     position = initialPosition ?? Duration.zero;
     processingState = ProcessingState.ready;
     states.add(processingState);
@@ -71,8 +84,26 @@ class TestPlayer extends Fake implements AudioPlayer {
 
   @override
   Future<void> clearAudioSources() async {
-    sourceCount = 0;
+    playlist.clear();
     processingState = ProcessingState.idle;
+  }
+
+  @override
+  Future<void> addAudioSource(AudioSource audioSource) async {
+    playlist.add(((audioSource as UriAudioSource).tag as MediaItem).id);
+  }
+
+  @override
+  Future<void> removeAudioSourceRange(int start, int end) async {
+    playlist.removeRange(start, end);
+  }
+
+  /// Joins the queued track the way the platform does: still playing, without
+  /// reaching [ProcessingState.completed].
+  void advance() {
+    platformIndex++;
+    position = Duration.zero;
+    playbackEvents.add(PlaybackEvent(currentIndex: platformIndex));
   }
 
   @override
@@ -112,6 +143,7 @@ class TestPlayer extends Fake implements AudioPlayer {
     await playingEvents.close();
     await errors.close();
     await positions.close();
+    await playbackEvents.close();
   }
 }
 
@@ -816,12 +848,13 @@ void main() {
     expect(container.read(libraryAudioHandlerProvider).currentIndex, 49999);
   });
 
-  test('50k library loads one source and exports no native queue', () async {
+  test('50k library loads two sources and exports no native queue', () async {
     await handler.setSongs(List.generate(50000, song), preload: false);
     expect(player.loadedIds, isEmpty);
     expect(handler.queue.value, isEmpty);
     await handler.select(49998);
-    expect(player.sourceCount, 1);
+    await flushEvents();
+    expect(player.sourceCount, 2);
     expect(handler.currentIndex, 49998);
     expect(handler.mediaItem.value!.extras!['songId'], 'song-49998');
     await handler.skipToNext();
@@ -858,6 +891,139 @@ void main() {
       expect(handler.currentIndex, 1); // manual next bypasses repeat one
     },
   );
+
+  group('joined playback', () {
+    test('follows the platform without reloading or pausing', () async {
+      final container = ProviderContainer(
+        overrides: [
+          audioPlayerProvider.overrideWithValue(player),
+          libraryAudioHandlerProvider.overrideWithValue(handler),
+        ],
+      );
+      addTearDown(container.dispose);
+      final songs = [song(0), song(1), song(2)];
+      container
+          .read(nowPlayingDetailsProvider.notifier)
+          .setNewMetadataList(newMetadataList: songs);
+      await handler.setSongs(songs);
+      await handler.play();
+      await flushEvents();
+      expect(player.upcomingIds, ['song-1']);
+      final playing = <bool>[];
+      final subscription = player.playingStream.listen(playing.add);
+      var checkpoint = -1;
+      handler.onCheckpoint = () => checkpoint = handler.currentIndex!;
+
+      player.advance();
+      await flushEvents();
+      expect(handler.currentIndex, 1);
+      expect(checkpoint, 1);
+      expect(handler.displayPosition, Duration.zero);
+      expect(handler.mediaItem.value!.extras!['songId'], 'song-1');
+      expect(
+        container.read(nowPlayingDetailsProvider).currentMetadata,
+        songs[1],
+      );
+      expect(player.upcomingIds, ['song-2']);
+
+      player.advance();
+      await flushEvents();
+      expect(handler.currentIndex, 2);
+      expect(player.upcomingIds, isEmpty);
+      expect(player.loadedIds, ['song-0']);
+      expect(playing, isEmpty);
+
+      player.complete();
+      await flushEvents();
+      expect(player.playing, isFalse);
+      handler.onCheckpoint = null;
+      await subscription.cancel();
+    });
+
+    test('requeues when repeat or shuffle change the next track', () async {
+      await handler.setSongs(List.generate(5, song));
+      await handler.select(4);
+      await flushEvents();
+      expect(player.upcomingIds, isEmpty);
+      await handler.setRepeatMode(AudioServiceRepeatMode.all);
+      await flushEvents();
+      expect(player.upcomingIds, ['song-0']);
+      await handler.setRepeatMode(AudioServiceRepeatMode.one);
+      await flushEvents();
+      expect(player.upcomingIds, ['song-4']);
+      player.advance();
+      await flushEvents();
+      expect(handler.currentIndex, 4);
+      expect(player.upcomingIds, ['song-4']);
+      await handler.setRepeatMode(AudioServiceRepeatMode.none);
+      await handler.setShuffleMode(AudioServiceShuffleMode.all);
+      await flushEvents();
+      expect(player.upcomingIds, ['song-${handler.logicalQueue.next()}']);
+      await handler.setShuffleMode(AudioServiceShuffleMode.none);
+      await flushEvents();
+      expect(player.upcomingIds, isEmpty);
+    });
+
+    test('keeps the queued track through library changes', () async {
+      await handler.setSongs([song(0), song(1), song(2)]);
+      await handler.select(1);
+      await flushEvents();
+      await handler.reconcileSongs([song(1), song(2)]);
+      expect(player.upcomingIds, ['song-2']);
+      player.advance();
+      await flushEvents();
+      expect(handler.currentIndex, 1);
+      await handler.select(0);
+      await flushEvents();
+      await handler.reconcileSongs([song(1), song(3)]);
+      expect(player.upcomingIds, ['song-3']);
+      await handler.reconcileSongs([song(1)]);
+      expect(player.upcomingIds, isEmpty);
+      expect(player.playing, isTrue);
+    });
+
+    test('keeps loading track by track on other platforms', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      await handler.setSongs([song(0), song(1)]);
+      await handler.play();
+      await flushEvents();
+      expect(player.upcomingIds, isEmpty);
+      player.complete();
+      await flushEvents();
+      expect(handler.currentIndex, 1);
+      expect(player.loadedIds, ['song-0', 'song-1']);
+    });
+
+    test('leaves server tracks to load on demand', () async {
+      final remote = MusicMetadata(
+        songId: 'remote',
+        serverId: 'server',
+        remoteSongId: 'id',
+        isOnDevice: false,
+      );
+      await handler.setSongs([song(0), remote]);
+      await flushEvents();
+      expect(player.upcomingIds, isEmpty);
+    });
+
+    test('reports an unreadable queued track against that track', () async {
+      await handler.setSongs([song(0), song(1)]);
+      await handler.play();
+      await flushEvents();
+      player.position = const Duration(seconds: 9);
+      player.positions.add(player.position);
+      await flushEvents();
+      player.loadError = PlayerException(0, 'Source error', 0);
+      player.errors.add(player.loadError!);
+      await flushEvents();
+      expect(handler.currentIndex, 1);
+      expect(
+        handler.playbackState.value.processingState,
+        AudioProcessingState.error,
+      );
+    });
+  });
 
   test(
     'reordered queue selects by position and reports matching metadata',

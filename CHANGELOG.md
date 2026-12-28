@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Play consecutive local tracks without a gap on Android by queueing the next
+  track in the platform playlist.
 - Upgrade to Flutter 3.50.3 and Dart 3.14.3 and refresh project dependencies.
 
 ## 2.1.0

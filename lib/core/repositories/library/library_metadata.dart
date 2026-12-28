@@ -45,7 +45,13 @@ MusicMetadata libraryMetadata(
   }
 
   final artists = names('ARTIST', 'artist', ['Unknown Artist']);
-  final albumArtists = names('ALBUMARTIST', 'album_artist', artists);
+  // Without an album artist, use the main artist only: guests vary per track
+  // and would otherwise split one album into several.
+  final albumArtists = names(
+    'ALBUMARTIST',
+    'album_artist',
+    artists.take(1).toList(),
+  );
   final track = (song.metadata['track'] as num?)?.toInt();
   final duration = (tags['duration'] as int?) ?? 0;
   return MusicMetadata(

@@ -641,6 +641,7 @@ void main() {
       'X Japan',
       'Björk',
     ]);
+    expect(splitArtistNames('AC/DC/ A / B'), ['AC/DC', 'A', 'B']);
     final parsed = libraryMetadata(record(1), {
       'properties': {
         'ARTIST': ['A & B', 'B // AC/DC'],
@@ -678,6 +679,60 @@ void main() {
       buildAlbumDetails([
         songs.first,
         songs.last.copyWith(albumArtistNames: ['Another artist']),
+      ]),
+      hasLength(2),
+    );
+  });
+
+  test('guest artists do not split an album without album artist', () {
+    MusicMetadata track(int number, Map<String, List<String>> tags) =>
+        libraryMetadata(
+          LibrarySong(
+            uri: 'file:///$number',
+            volume: 'disk',
+            size: 1,
+            modified: 1,
+          ),
+          {
+            'properties': {
+              'ALBUM': ['Random Access Memories'],
+              'TRACKNUMBER': ['$number'],
+              ...tags,
+            },
+          },
+          index: number,
+        );
+    final songs = [
+      track(8, {
+        'ARTIST': [
+          'Daft Punk, Pharrell Williams, Nile Rodgers',
+          'Daft Punk',
+          'Pharrell Williams',
+          'Nile Rodgers',
+        ],
+      }),
+      track(1, {
+        'ARTIST': ['Daft Punk'],
+      }),
+      track(5, {
+        'ARTIST': ['Daft Punk', 'Julian Casablancas'],
+        'ALBUMARTIST': ['Daft Punk'],
+      }),
+      track(6, {
+        'ARTIST': ['Daft Punk/ Pharrell Williams'],
+      }),
+    ];
+    final album = buildAlbumDetails(songs).single;
+    expect(album.albumArtistName, 'Daft Punk');
+    expect(album.albumSongs.map((song) => song.trackNumber), [1, 5, 6, 8]);
+    expect(songs.every((song) => song.getAlbumDetail == album), isTrue);
+    expect(songs.last.trackArtistNames, ['Daft Punk', 'Pharrell Williams']);
+    expect(
+      buildAlbumDetails([
+        songs.first,
+        track(1, {
+          'ARTIST': ['Another artist'],
+        }),
       ]),
       hasLength(2),
     );

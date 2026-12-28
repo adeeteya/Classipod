@@ -15,7 +15,7 @@ typedef ReadTags = Future<Map<String, dynamic>> Function(
 
 class LibraryRepository {
   static const boxName = Constants.libraryBoxName;
-  static const cacheVersion = 1;
+  static const cacheVersion = 2;
   final String artworkDirectory;
   final Future<LibrarySnapshot> Function() discover;
   final ReadTags readTags;

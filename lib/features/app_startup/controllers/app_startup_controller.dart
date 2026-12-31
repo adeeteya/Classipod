@@ -34,8 +34,16 @@ final appStartupControllerProvider = FutureProvider<void>((ref) async {
   await Hive.openBox<ExcludeDirectoryModel>(
     Constants.excludedDirectoriesBoxName,
   );
-  if (!kIsWeb && (Platform.isWindows || Platform.isLinux)) {
-    JustAudioMediaKit.ensureInitialized();
+  if (!kIsWeb &&
+      (Platform.isWindows || Platform.isLinux || Platform.isAndroid)) {
+    // Android Media3 has no built-in ALAC decoder. media_kit uses libmpv
+    // (FFmpeg) on Android so ALAC .m4a files play. Other platforms keep
+    // their existing backends.
+    JustAudioMediaKit.ensureInitialized(
+      linux: Platform.isLinux,
+      windows: Platform.isWindows,
+      android: Platform.isAndroid,
+    );
     JustAudioMediaKit.title = 'ClassiPod';
   }
   await initializeMediaSession(ref.read(libraryAudioHandlerProvider));

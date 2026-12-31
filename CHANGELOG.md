@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Upgrade to Flutter 3.50.3 and Dart 3.14.3 and refresh project dependencies.
+- Android: play Apple Lossless (ALAC) `.m4a` files via media_kit (libmpv/FFmpeg).
 
 ## 2.1.0
 ### New features

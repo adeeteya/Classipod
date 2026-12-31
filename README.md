@@ -37,7 +37,8 @@ a music subscription, offline server downloads, or server playlist syncing.
 - ⭐ Rate songs, with ratings and edits stored in ClassiPod.
 - 📝 View embedded lyrics when available.
 - 🎶 Play MP3, WAV, FLAC, M4A, MP4, Ogg, Opus, AAC, AIFF, APE, and MOV audio,
-  subject to the platform's playback support.
+  subject to the platform's playback support. On Android, ALAC `.m4a` files
+  play through the media_kit (libmpv/FFmpeg) backend.
 
 ### 🎧 Playback and controls
 
@@ -88,6 +89,7 @@ by platform:
 | PCM WAV        | `.wav`                   | Android, iOS, Windows, Linux, web               |
 | FLAC           | `.flac`                  | Android, iOS, Windows, Linux, major browsers    |
 | AAC in MP4     | `.m4a`, `.mp4`           | Android, iOS, Windows, Linux, major browsers    |
+| ALAC in MP4    | `.m4a`, `.mp4`           | Android (media_kit), iOS, Windows, Linux        |
 | Ogg Vorbis     | `.ogg`                   | Android, Windows, Linux, supporting browsers    |
 | Ogg Opus       | `.opus`                  | Android, Windows, Linux, supporting browsers    |
 | Raw ADTS AAC   | `.aac`                   | Android, iOS, Windows, Linux; browser-dependent |
